@@ -3,6 +3,7 @@ import datetime
 import functools
 import operator
 import sys
+import time
 from enum import IntEnum
 from time import perf_counter, sleep
 from typing import Union
@@ -75,8 +76,11 @@ class CurrentDatetime(TimestampInfo):
         tz_name = dt.tzname() or ""
         utc_delta = dt.utcoffset()
         utc_offset = int(utc_delta.total_seconds() // 60) if utc_delta is not None else 0
-        dst_delta = dt.dst()
-        dst_offset = int(dst_delta.total_seconds() // 60) if dst_delta is not None else 0
+        local_time = time.localtime(timestamp_ns / 1_000_000_000.0)
+        dst_offset = 0
+        if local_time.tm_isdst > 0:
+            # astimezone() uses a fixed-offset timezone, so compare local DST and standard times instead.
+            dst_offset = int((time.mktime((*local_time[:8], 0)) - time.mktime(local_time)) // 60)
         super().__init__(timestamp_ns, tz_name, utc_offset, dst_offset)
 
     def __str__(self):
