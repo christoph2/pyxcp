@@ -7,6 +7,8 @@
     #include "mcobject.hpp"
 
 using flatten_odts_t = std::vector<std::vector<std::tuple<std::string, std::uint32_t, std::uint8_t, std::uint16_t, std::int16_t>>>;
+using fragment_entry_t = std::tuple<std::uint16_t, std::uint16_t, std::uint16_t>;
+using fragment_layout_t = std::vector<std::pair<std::uint16_t, std::vector<fragment_entry_t>>>;
 
 class Odt {
    public:
@@ -155,7 +157,17 @@ class DaqListBase {
         return m_flatten_odts;
     }
 
+    const fragment_layout_t& get_fragment_layout() const {
+        return m_fragment_layout;
+    }
+
+    const std::vector<McObject>& get_fragment_measurements() const {
+        return m_fragment_measurements;
+    }
+
     void set_measurements_opt(const std::vector<Bin>& measurements_opt) {
+        m_fragment_layout.clear();
+        m_fragment_measurements.clear();
         m_measurements_opt = measurements_opt;
         m_header_names.clear();
         m_headers.clear();
@@ -216,6 +228,8 @@ class DaqListBase {
     std::uint8_t                                      m_packed_ts_mode;
     std::uint16_t                                     m_packed_sample_count;
     flatten_odts_t                                    m_flatten_odts;
+    fragment_layout_t                                 m_fragment_layout;
+    std::vector<McObject>                             m_fragment_measurements;
 };
 
 class DaqList : public DaqListBase {
@@ -238,10 +252,75 @@ class DaqList : public DaqListBase {
         return m_measurements;
     }
 
+    void set_fragment_layout(const fragment_layout_t& layout) {
+        if (m_stim || m_packed_mode != 0 || layout.empty() || layout.size() > 255 || m_measurements.size() > 65535) {
+            throw std::invalid_argument("Invalid fragmented DAQ layout");
+        }
+        std::vector<std::vector<bool>> coverage;
+        for (const auto& measurement : m_measurements) {
+            coverage.emplace_back(measurement.get_length(), false);
+        }
+        std::vector<Bin> bins;
+        for (const auto& [capacity, entries] : layout) {
+            if (entries.size() > 255) {
+                throw std::invalid_argument("Too many fragment entries");
+            }
+            Bin bin(capacity);
+            std::uint32_t used = 0;
+            for (const auto& [index, offset, length] : entries) {
+                if (index >= m_measurements.size() || length == 0 || offset + length > m_measurements[index].get_length()) {
+                    throw std::invalid_argument("Invalid measurement fragment");
+                }
+                const auto& measurement = m_measurements[index];
+                if (static_cast<std::uint64_t>(measurement.get_address()) + offset + length > 0x100000000ULL) {
+                    throw std::invalid_argument("Fragment address overflow");
+                }
+                for (std::size_t i = offset; i < offset + length; ++i) {
+                    if (coverage[index][i]) {
+                        throw std::invalid_argument("Overlapping measurement fragments");
+                    }
+                    coverage[index][i] = true;
+                }
+                used += length;
+                if (used > capacity || length > 255) {
+                    throw std::invalid_argument("Fragment exceeds ODT capacity");
+                }
+                bin.append(McObject("", measurement.get_address() + offset, measurement.get_ext(), length, ""));
+            }
+            bin.set_residual_capacity(static_cast<std::uint16_t>(capacity - used));
+            bins.emplace_back(std::move(bin));
+        }
+        for (const auto& bytes : coverage) {
+            if (std::find(bytes.begin(), bytes.end(), false) != bytes.end()) {
+                throw std::invalid_argument("Incomplete measurement fragments");
+            }
+        }
+        std::size_t total_length = 0;
+        for (const auto& measurement : m_measurements) {
+            total_length += measurement.get_length();
+        }
+        if (total_length > 65535) {
+            throw std::invalid_argument("Fragmented DAQ measurements exceed supported total length");
+        }
+        m_measurements_opt = std::move(bins);
+        m_fragment_layout = layout;
+        m_fragment_measurements = m_measurements;
+        m_header_names.clear();
+        m_headers.clear();
+        m_flatten_odts.clear();
+        for (const auto& measurement : m_measurements) {
+            m_header_names.emplace_back(measurement.get_name());
+            m_headers.emplace_back(measurement.get_name(), measurement.get_data_type());
+        }
+        m_odt_count = static_cast<std::uint16_t>(layout.size());
+        m_total_entries = static_cast<std::uint16_t>(m_measurements.size());
+        m_total_length = static_cast<std::uint16_t>(total_length);
+    }
+
     std::string dumps() const override {
         std::stringstream ss;
 
-		std::uint8_t discr=1;
+		std::uint8_t discr=m_fragment_layout.empty() ? 1 : 3;
 
         ss << to_binary(discr);
         ss << to_binary_str(m_name);
@@ -273,6 +352,16 @@ class DaqList : public DaqListBase {
         ss << to_binary(hname_size);
         for (const auto& hdr_obj : m_header_names) {
             ss << to_binary_str(hdr_obj);
+        }
+        if (!m_fragment_layout.empty()) {
+            ss << to_binary<std::uint64_t>(m_fragment_layout.size());
+            for (const auto& [capacity, entries] : m_fragment_layout) {
+                ss << to_binary(capacity);
+                ss << to_binary<std::uint64_t>(entries.size());
+                for (const auto& [index, offset, length] : entries) {
+                    ss << to_binary(index) << to_binary(offset) << to_binary(length);
+                }
+            }
         }
         return ss.str();
     }
