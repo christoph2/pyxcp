@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 
-from pyxcp.daq_stim import DaqList, event_channel_cycle_to_ns
+from pyxcp.daq_stim import DaqList, event_channel_cycle_to_ns, get_event_channel
 
 
 def test_event_channel_cycle_to_ns_uses_xcp_unit_table():
@@ -9,6 +9,27 @@ def test_event_channel_cycle_to_ns_uses_xcp_unit_table():
     assert event_channel_cycle_to_ns(5, 6) == 5_000_000
     assert event_channel_cycle_to_ns(1, 9) == 1_000_000_000
     assert event_channel_cycle_to_ns(100, 10) == 1
+
+
+def test_get_event_channel_uses_explicit_event_number_for_partial_results():
+    first = {"event_num": 0, "properties": {"consistency": "CONSISTENCY_ODT"}}
+    third = {"event_num": 2, "properties": {"consistency": "CONSISTENCY_DAQ"}}
+    info = {"channels": [first, third], "valid": {"events": False}}
+
+    assert get_event_channel(info, 0) is first
+    assert get_event_channel(info, 1) is None
+    assert get_event_channel(info, 2) is third
+
+
+def test_get_event_channel_legacy_lists_require_complete_event_information():
+    channels = [{"name": "first"}, {"name": "second"}]
+    assert get_event_channel({"channels": channels, "valid": {"events": True}}, 1) is channels[1]
+    assert get_event_channel({"channels": channels}, 1) is None
+    assert get_event_channel({"channels": channels}, 1, allow_unverified_legacy=True) is channels[1]
+    assert get_event_channel({"channels": channels, "valid": {"events": False}}, 1, allow_unverified_legacy=True) is None
+    assert get_event_channel({"channels": channels, "valid": {"events": False}}, 1) is None
+    assert get_event_channel({"channels": [{"event_num": 1}, {"event_num": 1}]}, 1) is None
+    assert get_event_channel({"channels": [{"event_num": 2}, {"name": "unknown"}]}, 1) is None
 
 
 DAQ_INFO = {

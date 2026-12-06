@@ -4,7 +4,7 @@ import pytest
 
 from pyxcp.cpp_ext.cpp_ext import Bin, DaqList, McObject  # # noqa:  F401
 from pyxcp.daq_stim.optimize import make_continuous_blocks
-from pyxcp.daq_stim.optimize.binpacking import first_fit_decreasing
+from pyxcp.daq_stim.optimize.binpacking import first_fit_decreasing, repack_at_measurement_boundaries
 
 
 DAQ_LISTS_1 = [
@@ -424,3 +424,18 @@ def test_first_fit_decreasing(blocks, expected_blocks, payload_size):
     res = first_fit_decreasing(blocks, payload_size - 1, payload_size - 1)  # noqa:  F841
     # for entry in res:
     #    print(entry.size, entry.residual_capacity, entry.entries)
+
+
+@pytest.mark.parametrize("second_address", [0x1000, 0x1002])
+def test_repacking_rejects_overlapping_or_gapped_components(second_address):
+    a = McObject("a", 0x1000, 0, 0, "U8")
+    b = McObject("b", second_address, 0, 0, "U8")
+    invalid_block = McObject("", 0x1000, 0, 2, components=[a, b])
+    large = [
+        McObject("", address, 0, 4, components=[McObject(name, address, 0, 0, "U32")])
+        for name, address in (("c", 0x1010), ("d", 0x1020))
+    ]
+    blocks = [invalid_block, *large]
+    baseline = first_fit_decreasing(blocks, 5)
+
+    assert repack_at_measurement_boundaries(blocks, baseline, 5, 5) is baseline
