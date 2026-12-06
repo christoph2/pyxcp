@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 
 constexpr std::uint64_t MASK32 = (1ULL << 32) - 1;
@@ -71,6 +73,7 @@ class XcpLogFileWriter {
     }
 
     void finalize() {
+        std::lock_guard<std::mutex> lock(mtx);
         std::error_code ec;
         if (!m_finalized) {
             m_finalized = true;
@@ -125,10 +128,15 @@ class XcpLogFileWriter {
             throw std::length_error("XCP log frame payload exceeds the 16-bit length field");
         }
 
-        auto payload = new char[length];
+        std::lock_guard<std::mutex> lock(mtx);
+        if (m_finalized) {
+            throw std::runtime_error("Cannot add a frame to a finalized XCP log");
+        }
 
-        _fcopy(payload, data, length);
-        my_queue.put(std::make_tuple(category, counter, timestamp, static_cast<std::uint16_t>(length), payload));
+        auto payload = std::make_unique<char[]>(length);
+        _fcopy(payload.get(), data, length);
+        my_queue.put(std::make_tuple(category, counter, timestamp, static_cast<std::uint16_t>(length), payload.get()));
+        payload.release();
     }
 
    protected:
@@ -268,16 +276,15 @@ class XcpLogFileWriter {
         if (collector_thread.joinable()) {
             return false;
         }
-        stop_collector_thread_flag = false;
 #ifdef __APPLE__
         collector_thread = std::thread([this]() {
 #else
         collector_thread = std::jthread([this]() {
 #endif
-            while (!stop_collector_thread_flag) {
+            while (true) {
                 auto       item    = my_queue.get();
                 const auto content = item.get();
-                if (stop_collector_thread_flag == true) {
+                if (std::get<4>(*content) == nullptr) {
                     break;
                 }
                 const auto [category, counter, timestamp, length, payload] = *content;
@@ -300,8 +307,7 @@ class XcpLogFileWriter {
         if (!collector_thread.joinable()) {
             return false;
         }
-        stop_collector_thread_flag = true;
-        my_queue.put(FrameTupleWriter{});  // Put something into the queue, otherwise the thread will hang forever.
+        my_queue.put(FrameTupleWriter{});
         collector_thread.join();
         return true;
     }
@@ -334,7 +340,6 @@ class XcpLogFileWriter {
     std::mutex                             mtx;
     TsQueue<FrameTupleWriter>              my_queue;
     BlockMemory<char, XCP_PAYLOAD_MAX, 16> mem{};
-    std::atomic_bool                       stop_collector_thread_flag{ false };
 };
 
 #endif  // RECORDER_WRITER_HPP

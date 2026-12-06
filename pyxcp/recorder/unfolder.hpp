@@ -3,6 +3,7 @@
 #define RECORDER_UNFOLDER_HPP
 
 #include <any>
+#include <array>
 #include <bit>
 #include <charconv>
 #include <cstring>
@@ -353,7 +354,10 @@ struct Getter {
         switch (m_id_size) {
             case 1:
                 odt_num = uint8(buf, 0);           // Get 1-byte ODT number...
-                return m_odt_to_daq_map[odt_num];  // ...and return mapped values.
+                if (auto it = m_odt_to_daq_map.find(odt_num); it != m_odt_to_daq_map.end()) {
+                    return it->second;
+                }
+                return {(std::numeric_limits<std::uint16_t>::max)(), 0};
             case 2:
                 return { uint8(buf, 1), uint8(buf, 0) };
             case 3:
@@ -748,6 +752,10 @@ class Deserializer {
 				daq_lists.push_back(create_daq_list());
 			} else if (discr == 2) {
 				daq_lists.push_back(create_predefined_daq_list());
+			} else if (discr == 3) {
+				daq_lists.push_back(create_daq_list(true));
+            } else {
+                throw std::runtime_error("Unsupported DAQ list metadata type");
 			}
         }
 
@@ -764,7 +772,7 @@ class Deserializer {
 
    protected:
 
-    std::shared_ptr<DaqListBase> create_daq_list() {
+    std::shared_ptr<DaqListBase> create_daq_list(bool fragmented = false) {
         std::string              name;
         std::uint16_t            event_num;
         std::uint8_t             prescaler;
@@ -817,7 +825,31 @@ class Deserializer {
         }
 
         auto dl = std::make_shared<DaqList>(name, event_num, stim, enable_timestamps, initializer_list, priority, prescaler);
-        dl->set_measurements_opt(measurements_opt);
+        if (fragmented) {
+            fragment_layout_t layout;
+            auto odt_count = from_binary<std::uint64_t>();
+            if (odt_count > 255) {
+                throw std::runtime_error("Invalid fragmented DAQ ODT count");
+            }
+            for (std::size_t i = 0; i < odt_count; ++i) {
+                auto capacity = from_binary<std::uint16_t>();
+                auto entry_count = from_binary<std::uint64_t>();
+                if (entry_count > 255) {
+                    throw std::runtime_error("Invalid fragmented DAQ entry count");
+                }
+                std::vector<fragment_entry_t> entries;
+                for (std::size_t j = 0; j < entry_count; ++j) {
+                    auto index = from_binary<std::uint16_t>();
+                    auto offset = from_binary<std::uint16_t>();
+                    auto length = from_binary<std::uint16_t>();
+                    entries.emplace_back(index, offset, length);
+                }
+                layout.emplace_back(capacity, std::move(entries));
+            }
+            dl->set_fragment_layout(layout);
+        } else {
+            dl->set_measurements_opt(measurements_opt);
+        }
         return dl;
     }
 
@@ -948,6 +980,10 @@ class Deserializer {
 
 class DaqListState {
    public:
+    struct alignas(8) FragmentBuffer {
+        std::array<blob_t, 8> bytes{};
+        std::size_t received{0};
+    };
 
     enum class state_t : std::uint8_t {
         IDLE       = 0,
@@ -960,7 +996,8 @@ class DaqListState {
     DaqListState(
         std::uint16_t daq_list_num, std::uint16_t num_odts, std::uint16_t total_entries, bool enable_timestamps,
         std::uint16_t initial_offset, const flatten_odts_t& flatten_odts, const Getter& getter, MeasurementParameters params,
-        std::uint8_t packed_mode = 0, std::uint8_t packed_ts_mode = 0, std::uint16_t packed_sample_count = 1
+        std::uint8_t packed_mode = 0, std::uint8_t packed_ts_mode = 0, std::uint16_t packed_sample_count = 1,
+        const fragment_layout_t& fragment_layout = {}, const std::vector<McObject>& fragment_measurements = {}
     ) :
         m_daq_list_num(daq_list_num),
         m_num_odts(num_odts),
@@ -978,7 +1015,10 @@ class DaqListState {
         m_params(params),
         m_packed_mode(packed_mode),
         m_packed_ts_mode(packed_ts_mode),
-        m_packed_sample_count(packed_sample_count) {
+        m_packed_sample_count(packed_sample_count),
+        m_fragment_layout(fragment_layout),
+        m_fragment_measurements(fragment_measurements),
+        m_fragment_buffers(fragment_measurements.size()) {
         m_buffer.resize(static_cast<std::size_t>(m_total_entries) * m_packed_sample_count);
     }
 
@@ -1008,25 +1048,48 @@ class DaqListState {
         return m_state;
     }
 
-    bool feed(uint16_t odt_num, std::uint64_t timestamp, const std::string& payload, std::vector<measurement_tuple_t>& results) {
+    bool feed(uint16_t odt_num, std::uint16_t counter, std::uint64_t timestamp, const std::string& payload, std::vector<measurement_tuple_t>& results) {
+        if (!m_fragment_layout.empty() && odt_num != 0 && m_state == state_t::COLLECTING &&
+            counter != static_cast<std::uint16_t>(m_previous_counter + 1)) {
+            resetSM();
+            return false;
+        }
         auto state    = check_state(odt_num);
         auto finished = false;
 
         // Reset buffer index on first ODT
         if (odt_num == 0) {
             m_current_idx = 0;
+            std::fill(m_fragment_buffers.begin(), m_fragment_buffers.end(), FragmentBuffer{});
         }
 
         if (state == state_t::COLLECTING) {
+            m_previous_counter = counter;
             m_timestamp0 = timestamp;
-            parse_Odt(odt_num, payload);
+            if (!parse_Odt(odt_num, payload)) resetSM();
         } else if (state == state_t::FINISHED) {
             m_timestamp0 = timestamp;
-            parse_Odt(odt_num, payload);
+            if (!parse_Odt(odt_num, payload)) {
+                resetSM();
+                return false;
+            }
+            if (!m_fragment_layout.empty()) {
+                for (std::size_t i = 0; i < m_fragment_buffers.size(); ++i) {
+                    if (m_fragment_buffers[i].received != m_fragment_measurements[i].get_length()) {
+                        resetSM();
+                        return false;
+                    }
+                    m_buffer[i] = m_getter.reader(m_fragment_measurements[i].get_type_index(), m_fragment_buffers[i].bytes.data(), 0);
+                }
+            }
             add_results(results);
             finished = true;
         }
         return finished;
+    }
+
+    void discard_fragment_cycle() {
+        if (!m_fragment_layout.empty()) resetSM();
     }
 
     void add_results(std::vector<measurement_tuple_t>& result_buffer) {
@@ -1069,10 +1132,22 @@ class DaqListState {
         m_timestamp0 = 0ULL;
     }
 
-    void parse_Odt(uint16_t odt_num, const std::string& payload) {
+    bool parse_Odt(uint16_t odt_num, const std::string& payload) {
         auto offset       = m_initial_offset;  // consider ID field size.
         auto payload_data = reinterpret_cast<const blob_t*>(payload.data());
         auto payload_size = std::size(payload);
+
+        if (!m_fragment_layout.empty()) {
+            std::size_t needed = m_initial_offset;
+            if (odt_num == 0 && m_params.m_timestamps_supported &&
+                (m_params.m_ts_fixed || (m_params.m_selectable_timestamps && m_enable_timestamps))) {
+                needed += m_params.m_ts_size;
+            }
+            for (const auto& [index, fragment_offset, length] : m_fragment_layout.at(odt_num).second) {
+                needed += length;
+            }
+            if (needed > payload_size) return false;
+        }
 
         if (odt_num == 0) {
             if (m_packed_mode != 0) {
@@ -1085,7 +1160,6 @@ class DaqListState {
                     case 2:
                     case 3: ts_size = 4; break;
                 }
-
                 if (ts_present) {
                     m_timestamp1 = static_cast<std::uint64_t>(m_getter.get_timestamp(payload_data, ts_size, offset) * m_params.m_ts_scale_factor);
                     offset += ts_size;
@@ -1101,7 +1175,14 @@ class DaqListState {
             }
         }
 
-        if (m_packed_mode != 0) {
+        if (!m_fragment_layout.empty()) {
+            for (const auto& [index, fragment_offset, length] : m_fragment_layout[odt_num].second) {
+                auto& fragment = m_fragment_buffers[index];
+                std::memcpy(fragment.bytes.data() + fragment_offset, payload_data + offset, length);
+                fragment.received += length;
+                offset += length;
+            }
+        } else if (m_packed_mode != 0) {
             // Packed mode parsing: multiple samples in one ODT payload.
             // ELEMENT_GROUPED: [ID] [TS] [Sample0_Sig0][Sample1_Sig0]...[SampleN_Sig0][Sample0_Sig1]...
             // EVENT_GROUPED:   [ID] [TS] [Sample0_Sig0][Sample0_Sig1]...[Sample1_Sig0][Sample1_Sig1]...
@@ -1157,6 +1238,7 @@ class DaqListState {
                 offset += size;
             }
         }
+        return true;
     }
 
    private:
@@ -1178,6 +1260,10 @@ class DaqListState {
     std::uint8_t                     m_packed_mode{ 0 };
     std::uint8_t                     m_packed_ts_mode{ 0 };
     std::uint16_t                    m_packed_sample_count{ 1 };
+    std::uint16_t                    m_previous_counter{ 0 };
+    fragment_layout_t                m_fragment_layout;
+    std::vector<McObject>            m_fragment_measurements;
+    std::vector<FragmentBuffer>      m_fragment_buffers;
 };
 
 auto requires_swap(std::uint8_t byte_order) -> bool {
@@ -1196,13 +1282,17 @@ class DAQProcessor {
     DAQProcessor()          = delete;
     virtual ~DAQProcessor() = default;
 
-    std::vector<measurement_tuple_t> feed(std::uint64_t timestamp, const std::string& payload) noexcept {
+    std::vector<measurement_tuple_t> feed(std::uint16_t counter, std::uint64_t timestamp, const std::string& payload) noexcept {
+        std::vector<measurement_tuple_t> results;
+        if (payload.size() < m_params.m_id_field_size) {
+            for (auto& state : m_state) state.discard_fragment_cycle();
+            return results;
+        }
         const auto data         = reinterpret_cast<blob_t const *>(payload.data());
         auto [daq_num, odt_num] = m_getter.get_id(data);
-        std::vector<measurement_tuple_t> results;
 
         if (daq_num < m_state.size()) {
-            m_state[daq_num].feed(odt_num, timestamp, payload, results);
+            m_state[daq_num].feed(odt_num, counter, timestamp, payload, results);
         }
 
         return results;
@@ -1223,7 +1313,8 @@ class DAQProcessor {
                 idx, daq_list->get_odt_count(), daq_list->get_total_entries(),
                 daq_list->get_enable_timestamps(), params.m_id_field_size, daq_list->get_flatten_odts(),
                 m_getter, params,
-                daq_list->get_packed_mode(), daq_list->get_packed_ts_mode(), daq_list->get_packed_sample_count()
+                daq_list->get_packed_mode(), daq_list->get_packed_ts_mode(), daq_list->get_packed_sample_count(),
+                daq_list->get_fragment_layout(), daq_list->get_fragment_measurements()
             ));
         }
     }
@@ -1368,7 +1459,7 @@ class DaqOnlinePolicy : public DAQPolicyBase {
         if (frame_cat != static_cast<std::uint8_t>(FrameCategory::DAQ)) {
             return;
         }
-        std::vector<measurement_tuple_t> results = m_decoder->feed(timestamp, payload);
+        std::vector<measurement_tuple_t> results = m_decoder->feed(counter, timestamp, payload);
         for (const auto& result : results) {
             const auto daq_list = std::get<0>(result);
             const auto ts0      = std::get<1>(result);
@@ -1451,7 +1542,7 @@ class XcpLogFileDecoder {
                 if (frame_cat != static_cast<std::uint8_t>(FrameCategory::DAQ)) {
                     continue;
                 }
-                std::vector<measurement_tuple_t> results = m_decoder->feed(timestamp, str_data);
+                std::vector<measurement_tuple_t> results = m_decoder->feed(counter, timestamp, str_data);
                 for (const auto& result : results) {
                     const auto daq_list = std::get<0>(result);
                     const auto ts0      = std::get<1>(result);
