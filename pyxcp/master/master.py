@@ -2646,6 +2646,7 @@ class Master:
                     if name:
                         name = decode_bytes(name)
                     channel = {
+                        "event_num": ecn,
                         "name": name,
                         "priority": eci["eventChannelPriority"],
                         "unit": eci["eventChannelTimeUnit"],
@@ -2828,7 +2829,7 @@ class Master:
             "calpag": protection.calpag,
         }
 
-    def cond_unlock(self, resources=None, seed_n_key_function: Callable[[str, int, bytes], bytes] | None = None):
+    def cond_unlock(self, resources: str | None=None, seed_n_key_function: Callable[[str, int, bytes], bytes] | None = None):
         """Conditionally unlock resources, i.e. only unlock locked resources.
 
         Precondition: Parameter "SEED_N_KEY_DLL" must be present and point to a valid DLL/SO,
@@ -2896,7 +2897,7 @@ class Master:
                     remaining -= result.length
             self.logger.debug(f"Got seed {seed!r} for resource {resource_value!r}.")
             if seed_n_key_function is not None:
-                transport_name = self.config.transport if hasattr(self.config, "transport") else "CAN"
+                transport_name = self.config.transport.lower()
                 key = seed_n_key_function(transport_name, resource_value, bytes(seed))
                 self.logger.debug(f"Using seed and key function {seed_n_key_function.__name__!r}().")
                 result = SeedNKeyResult.ACK
@@ -3109,7 +3110,7 @@ def ticks_to_seconds(ticks, resolution):
     ----------
     ticks: int
 
-    resolution: `GetDaqResolutionInfoResponse` as returned by :meth:`getDaqResolutionInfo`
+    unit: `GetDaqResolutionInfoResponse` as returned by :meth:`getDaqResolutionInfo`
     """
     warnings.warn(
         "ticks_to_seconds() deprecated, use factory :func:`make_tick_converter` instead.",
