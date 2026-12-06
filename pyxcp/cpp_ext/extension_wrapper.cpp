@@ -158,6 +158,7 @@ PYBIND11_MODULE(cpp_ext, m) {
         )
         .def("__repr__", [](const DaqList& self) { return self.to_string(); })
         .def_property("measurements", &DaqList::get_measurements, nullptr)
+        .def("set_fragment_layout", &DaqList::set_fragment_layout, "layout"_a)
         .def("asdict", [](const DaqList& self) {
             py::dict d;
             d["name"] = self.get_name();
