@@ -66,6 +66,115 @@ The example ``pyxcp/examples/run_daq.py`` demonstrates end-to-end DAQ:
        daq_parser.stop()
        x.disconnect()
 
+For unpacked dynamic DAQ lists, if a measurement exceeds the ECU's maximum
+DAQ ODT-entry size, setup can split it into consecutive entries in the same
+ODT when the ECU reports ODT, DAQ or event consistency and compatible
+byte-granular access. Otherwise setup rejects it before freeing or allocating
+DAQ lists.
+When the ECU reports DAQ or event channel consistency, byte-addressable
+measurements may also be split across ODTs within the same DAQ list, provided
+``setup(reliable_daq_counter=True)`` is explicitly selected. Only enable this
+if the recorded transport counter is a trustworthy sender-generated 16-bit
+sequence counter that advances for every received frame and detects losses.
+For example, the locally generated CAN receive counter does **not** provide
+that guarantee. Counter gaps or duplicates during a DAQ cycle cause that cycle
+to be discarded; interleaved traffic that advances the counter can therefore
+also cause conservative drops. As with any 16-bit counter, losing an entire
+counter cycle cannot be detected from the counter alone.
+
+The optimizer uses the fragmented layout only if it reduces the number of
+ODTs or no unsplit layout fits. Missing consistency guarantees, an unverified
+counter, and unsupported entry constraints leave the existing layout unchanged.
+
+Measurement-specific consistency
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+When A2L metadata is available, the caller can pass the resolved
+``CONSISTENCY_EVENT_LIST`` for each measurement to ``setup``:
+
+.. code:: python
+
+   daq_parser.setup(
+       measurement_consistency={
+           (0, 0): [2, 5],  # first measurement of first DAQ list
+           (1, 3): [2],     # fourth measurement of second DAQ list
+       }
+   )
+
+Keys are zero-based indices into the supplied DAQ lists and their original
+measurement lists, not ECU DAQ numbers, names or addresses. Values are
+already-resolved XCP event-channel numbers. The caller must supply accurate,
+trusted ECU metadata; pyXCP does not parse A2L or resolve event references.
+All measurements whose metadata includes a particular event are covered by
+the ECU's consistency guarantee for that event, including measurements in
+different DAQ lists. This is a guarantee for those measurements only; it does
+not strengthen the channel-wide consistency or cover unlisted measurements.
+
+The guarantee can allow a listed measurement to be split into entries within
+one ODT, or across ODTs when ``reliable_daq_counter=True`` and the other
+fragmentation prerequisites hold. pyXCP additionally requires the runtime
+event information to identify the event as DAQ-capable. Invalid indices and
+metadata for STIM, packed or predefined lists are rejected before allocation.
+An event number not matching the list's event has no effect on that list.
+
+The API does not synchronize or combine output from different DAQ lists, nor
+does it reconstruct event cycles across lists. Callers must account for frame
+loss, prescalers and cycle association when comparing those outputs. The
+metadata is used during configuration; it is not stored as group metadata in
+the recording.
+
+Scalar ODT-entry consistency
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The caller can also supply trusted, normalized ``MOD_COMMON`` information:
+
+.. code:: python
+
+   from pyxcp.daq_stim import EntryConsistencyMetadata
+
+   entry_metadata = EntryConsistencyMetadata(
+       data_size_bits=32,
+       alignments={
+           "ALIGNMENT_BYTE": 1,
+           "ALIGNMENT_WORD": 2,
+           "ALIGNMENT_LONG": 4,
+           "ALIGNMENT_INT64": 8,
+           "ALIGNMENT_FLOAT16_IEEE": 2,
+           "ALIGNMENT_FLOAT32_IEEE": 4,
+           "ALIGNMENT_FLOAT64_IEEE": 8,
+       },
+   )
+   daq_parser.setup(entry_consistency=entry_metadata)
+
+``data_size_bits`` is the ECU's ``DATA_SIZE`` normalized to **bits**;
+alignment values are address multiples in **bytes**. The caller is responsible
+for interpreting and converting the A2L values. No defaults are inferred:
+``data_size_bits=None`` or a missing type-specific alignment means that the
+single-entry guarantee is not proven. The API accepts only the keywords shown
+above; a BF16 value is not assumed to be IEEE FLOAT16.
+
+For byte-addressed unpacked dynamic DAQ lists, an aligned scalar whose size
+does not exceed ``data_size_bits`` has the ECU's single-ODT-entry sampling
+guarantee when written as exactly one matching entry. The baseline allocator
+therefore keeps such measurements as separate entries instead of merging them
+with neighbors. Overlapping measurements involving a protected scalar are
+rejected before allocation. Preservation currently requires
+``AE_DIFFERENT_WITHIN_ODT``, ``OM_DEFAULT`` and entry-size granularity 1;
+otherwise setup rejects the configuration before allocation. If byte
+addressing cannot be established, the alignment cannot be verified and no
+entry guarantee is inferred.
+
+This guarantee does not cover several entries together, nor does it permit
+splitting a scalar. Fragmentation requires the separate event or measurement
+consistency guarantees described above; a stronger applicable guarantee may
+permit a different physical layout. STIM, packed and predefined DAQ lists
+are not changed by this metadata. Neither these inputs nor the resulting
+entry guarantee are persisted as metadata in XMRAW recordings.
+
+Recordings containing ODT-spanning measurements use a new DAQ-list metadata
+type and require a pyXCP version that understands that type for offline
+decoding. Existing recordings remain readable.
+
 xcp_daq_recorder Scipt
 ----------------------
 Usage:

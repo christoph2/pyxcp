@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import logging
+from collections.abc import Collection
 from contextlib import suppress
 from fractions import Fraction
 from time import time_ns
@@ -8,9 +9,11 @@ from typing import Any, Dict, List, Optional, TextIO, Tuple, Union
 
 from pyxcp import types
 from pyxcp.config import get_application
-from pyxcp.cpp_ext.cpp_ext import DaqList, PredefinedDaqList
+from pyxcp.cpp_ext.cpp_ext import DaqList, McObject, PredefinedDaqList
+from pyxcp.daq_stim.consistency import EntryConsistencyMetadata, validate_protected_ranges
 from pyxcp.daq_stim.optimize import make_continuous_blocks
-from pyxcp.daq_stim.optimize.binpacking import first_fit_decreasing
+from pyxcp.daq_stim.optimize.binpacking import first_fit_decreasing, repack_at_measurement_boundaries
+from pyxcp.daq_stim.optimize.fragmentation import SamplingConsistency, plan_fragments, validate_measurement_ranges
 from pyxcp.daq_stim.stim import StimParameters
 from pyxcp.recorder import DaqOnlinePolicy as _DaqOnlinePolicy
 from pyxcp.recorder import DaqRecorderPolicy as _DaqRecorderPolicy
@@ -61,6 +64,47 @@ def event_channel_cycle_to_ns(cycle: int, unit: int | str) -> int:
             raise ValueError(f"Unsupported event channel time unit: {unit}")
     value = Fraction(int(cycle), 1) * unit_value
     return max(1, (value.numerator + value.denominator - 1) // value.denominator) if value else 0
+
+
+def get_event_channel(
+    daq_info: dict[str, Any], event_num: int, *, allow_unverified_legacy: bool = False
+) -> dict[str, Any] | None:
+    """Find an event without mistaking a gap in the channel list for its index."""
+    channels = daq_info.get("channels", [])
+    if any("event_num" in channel for channel in channels):
+        matches = [channel for channel in channels if channel.get("event_num") == event_num]
+        return matches[0] if len(matches) == 1 else None
+    events_valid = daq_info.get("valid", {}).get("events", allow_unverified_legacy)
+    if events_valid and 0 <= event_num < len(channels):
+        return channels[event_num]
+    return None
+
+
+def _validate_measurement_consistency(daq_lists, metadata):
+    """Validate (list index, measurement index) -> event numbers metadata."""
+    if metadata is None:
+        return {}
+    if not isinstance(metadata, dict):
+
+        raise TypeError("measurement_consistency must be a dict")
+    result = {}
+    for key, events in metadata.items():
+        if not isinstance(key, tuple) or len(key) != 2 or any(type(index) is not int for index in key):
+            raise TypeError("measurement_consistency keys must be (DAQ list index, measurement index) integer tuples")
+        list_index, measurement_index = key
+        if not 0 <= list_index < len(daq_lists):
+            raise ValueError(f"Unknown DAQ list index {list_index}")
+        daq_list = daq_lists[list_index]
+        if isinstance(daq_list, PredefinedDaqList) or daq_list.stim or daq_list.packed_mode != types.DaqPackedModeType.NOT_PACKED:
+            raise ValueError("measurement_consistency supports only unpacked dynamic DAQ lists")
+        if not 0 <= measurement_index < len(daq_list.measurements):
+            raise ValueError(f"Unknown measurement index {measurement_index} in DAQ list {list_index}")
+        if not isinstance(events, (list, tuple, set, frozenset)):
+            raise TypeError(f"Event numbers for measurement {key} must be a collection of integers")
+        if any(type(event) is not int or not 0 <= event <= 0xFFFF for event in events):
+            raise ValueError(f"Invalid event number for measurement {key}")
+        result[key] = frozenset(events)
+    return result
 
 
 def load_daq_lists_from_json(config: list[dict]) -> list[DaqList]:
@@ -157,13 +201,10 @@ class DaqProcessor:
         else:
             try:
                 application = get_application()
-                self.config = application.config
                 self.log = application.log
                 # daq_identifier = self.config.Transport.Can.daq_identifier
-                self.transport_layer = self.config.Transport.layer
-                self.pid_off = (
-                    self.config.Transport.Can.pid_off
-                ) and self.transport_layer == "CAN"  # PID_OFF is only available on CAN.
+                self.transport_layer = application.transport.layer
+                self.pid_off = application.transport.can.pid_off and self.transport_layer == "CAN" # PID_OFF is only available on CAN.
             except (FileNotFoundError, Exception) as e:
                 # Fallback: Create logger when running without config file
                 # This is common in test frameworks like Robot Framework or pytest
@@ -185,7 +226,29 @@ class DaqProcessor:
         write_multiple: bool = True,
         daq_info_override: dict[str, Any] | None = None,
         min_st_stim: int = 0,
+        reliable_daq_counter: bool = False,
+        measurement_consistency: dict[tuple[int, int], Collection[int]] | None = None,
+        entry_consistency: EntryConsistencyMetadata | None = None,
     ):
+        """Configure DAQ lists.
+
+        Set ``reliable_daq_counter`` only when the received frame counter is a
+        sender-generated, incrementing 16-bit counter that detects lost DTOs.
+        In particular, the locally generated CAN receive counter does not qualify.
+
+        ``measurement_consistency`` maps (DAQ-list index, measurement index)
+        to the XCP event numbers from that measurement's A2L
+        CONSISTENCY_EVENT_LIST. The indices are zero-based in the input lists.
+        This is a trusted ECU guarantee, not a request to synchronize output.
+
+        ``entry_consistency`` supplies normalized DATA_SIZE and ALIGNMENT_*
+        values for preserving provable single-scalar entry guarantees.
+        """
+        if not isinstance(reliable_daq_counter, bool):
+            raise TypeError("reliable_daq_counter must be a bool")
+        if entry_consistency is not None and not isinstance(entry_consistency, EntryConsistencyMetadata):
+            raise TypeError("entry_consistency must be an EntryConsistencyMetadata")
+        measurement_consistency = _validate_measurement_consistency(self.daq_lists, measurement_consistency)
         if not self.xcp_master.slaveProperties.supportsDaq:
             raise RuntimeError("DAQ functionality is not supported.")
 
@@ -301,6 +364,7 @@ class DaqProcessor:
 
         # DAQ optimization.
         # For dynamic DaqList instances, compute physical layout; skip for PredefinedDaqList.
+        physical_layouts = {}
         for idx, daq_list in enumerate(self.daq_lists):
             if isinstance(daq_list, PredefinedDaqList):
                 continue
@@ -313,11 +377,164 @@ class DaqProcessor:
             # Per-entry merge cap uses max_entry_size (unaffected by timestamp/PID_OFF); the ODT
             # bin capacity uses the container size.
             list_entry_size = max_entry_size
+            channel = get_event_channel(self.daq_info, daq_list.event_num)
+            channel_properties = channel.get("properties", {}) if channel is not None else {}
+            consistent_indices = {
+                measurement_index
+                for (list_index, measurement_index), events in measurement_consistency.items()
+                if list_index == idx and daq_list.event_num in events
+            }
+            address_granularity = (
+                slave_props.get("addressGranularity")
+                if hasattr(slave_props, "get")
+                else getattr(slave_props, "addressGranularity", None)
+            )
+            byte_fragmentation_supported = (
+                not daq_list.stim
+                and daq_list.packed_mode == types.DaqPackedModeType.NOT_PACKED
+                and channel_properties.get("daq") is True
+                and key_byte.get("addressExtension") == "AE_DIFFERENT_WITHIN_ODT"
+                and key_byte.get("optimisationType") == "OM_DEFAULT"
+                and resolution.get("granularityOdtEntrySizeDaq") == 1
+                and (str(address_granularity) == "BYTE" or address_granularity == 0)
+            )
+            safe_split_within_odt = byte_fragmentation_supported and channel_properties.get("consistency") in (
+                "CONSISTENCY_ODT", "CONSISTENCY_DAQ", "CONSISTENCY_EVENTCHANNEL"
+            )
+            group_split_supported = byte_fragmentation_supported and bool(consistent_indices)
+            protected_indices = set()
+            if entry_consistency is not None and not daq_list.stim and daq_list.packed_mode == types.DaqPackedModeType.NOT_PACKED:
+                if str(address_granularity) == "BYTE" or address_granularity == 0:
+                    protected_indices = {
+                        index for index, measurement in enumerate(daq_list.measurements)
+                        if entry_consistency.guarantees_scalar_entry(measurement)
+                    }
+                else:
+                    self.log.warning(
+                        "Cannot infer scalar entry alignment for DAQ list %s without byte address granularity", daq_list.name
+                    )
+            if (safe_split_within_odt or group_split_supported) and list_entry_size <= 0:
+                raise ValueError("DAQ ODT entry size must be positive")
+            if (safe_split_within_odt or group_split_supported) and any(
+                measurement.length > list_entry_size for measurement in daq_list.measurements
+            ):
+                validate_measurement_ranges(daq_list.measurements)
             if daq_list.stim:
                 stim_entry_size = resolution.get("maxOdtEntrySizeStim") or max_entry_size
                 list_entry_size = min(max_entry_size, stim_entry_size)
-            ttt = make_continuous_blocks(daq_list.measurements, list_entry_size, list_entry_size)
-            daq_list.measurements_opt = first_fit_decreasing(ttt, max_odt_container_size, container_first)
+            elif daq_list.packed_mode == types.DaqPackedModeType.NOT_PACKED:
+                for measurement_index, measurement in enumerate(daq_list.measurements):
+                    if measurement.length > list_entry_size and not (
+                        safe_split_within_odt or (group_split_supported and measurement_index in consistent_indices)
+                    ):
+                        raise ValueError(
+                            f"DAQ measurement {measurement.name!r} has size {measurement.length}, "
+                            f"which exceeds the ODT entry limit of {list_entry_size}; "
+                            "safe fragmentation is not available."
+                        )
+            if protected_indices:
+                if (
+                    key_byte.get("addressExtension") != "AE_DIFFERENT_WITHIN_ODT"
+                    or key_byte.get("optimisationType") != "OM_DEFAULT"
+                    or resolution.get("granularityOdtEntrySizeDaq") != 1
+                ):
+                    raise ValueError(
+                        f"DAQ list {daq_list.name!r} cannot preserve scalar entry consistency with "
+                        "the reported address extension, optimisation type, or entry granularity"
+                    )
+                measurements = daq_list.measurements
+                validate_protected_ranges(measurements, protected_indices)
+                unprotected = [measurement for index, measurement in enumerate(measurements) if index not in protected_indices]
+                ttt = make_continuous_blocks(unprotected, list_entry_size, list_entry_size)
+                ttt.extend(
+                    McObject("", item.address, item.ext, item.length, "", [item])
+                    for index, item in enumerate(measurements) if index in protected_indices
+                )
+            else:
+                ttt = make_continuous_blocks(daq_list.measurements, list_entry_size, list_entry_size)
+            baseline_error = None
+            try:
+                layout = first_fit_decreasing(
+                    ttt, max_odt_container_size, container_first, max_entries=255 if protected_indices else None
+                )
+            except ValueError as exc:
+                baseline_error = exc
+                layout = None
+            if (
+                not daq_list.stim
+                and daq_list.packed_mode == types.DaqPackedModeType.NOT_PACKED
+                and channel_properties.get("daq") is True
+                and channel_properties.get("consistency") in ("CONSISTENCY_DAQ", "CONSISTENCY_EVENTCHANNEL")
+                and key_byte.get("addressExtension") == "AE_DIFFERENT_WITHIN_ODT"
+                and key_byte.get("optimisationType") == "OM_DEFAULT"
+                and resolution.get("granularityOdtEntrySizeDaq") == 1
+            ):
+                if layout is not None:
+                    layout = repack_at_measurement_boundaries(ttt, layout, max_odt_container_size, container_first)
+            event_consistency = channel_properties.get("consistency")
+            if reliable_daq_counter and (
+                (safe_split_within_odt and event_consistency in ("CONSISTENCY_DAQ", "CONSISTENCY_EVENTCHANNEL"))
+                or group_split_supported
+            ):
+                if event_consistency in ("CONSISTENCY_DAQ", "CONSISTENCY_EVENTCHANNEL"):
+                    baseline_consistency = SamplingConsistency.DAQ
+                elif safe_split_within_odt:
+                    baseline_consistency = SamplingConsistency.ODT
+                else:
+                    baseline_consistency = SamplingConsistency.NONE
+                try:
+                    candidate = plan_fragments(
+                        daq_list.measurements,
+                        consistency=baseline_consistency,
+                        max_entry_size=list_entry_size,
+                        odt_capacity=max_odt_container_size,
+                        first_odt_capacity=container_first,
+                        measurement_consistency={index: SamplingConsistency.EVENT for index in consistent_indices},
+                    )
+                except ValueError as exc:
+                    self.log.debug("Fragmented DAQ layout unavailable for %s: %s", daq_list.name, exc)
+                else:
+                    if layout is None or len(candidate) < len(layout):
+                        fragment_layout = [
+                            (odt.capacity, [(entry.measurement_index, entry.offset, entry.length) for entry in odt.entries])
+                            for odt in candidate
+                        ]
+                        daq_list.set_fragment_layout(fragment_layout)
+                        physical_layouts[idx] = [
+                            [(entry.length, entry.ext, entry.address) for entry in odt.entries]
+                            for odt in daq_list.measurements_opt
+                        ]
+                        continue
+            if layout is None:
+                raise baseline_error
+            if protected_indices and len(layout) > 255:
+                raise ValueError(f"DAQ list {daq_list.name!r} has more than 255 ODTs")
+            physical_layout = []
+            for odt in layout:
+                entries = []
+                for entry in odt.entries:
+                    group_entry = (
+                        group_split_supported
+                        and len(entry.components) == 1
+                        and any(
+                            entry.components[0].address == daq_list.measurements[index].address
+                            and entry.components[0].ext == daq_list.measurements[index].ext
+                            and entry.components[0].length == daq_list.measurements[index].length
+                            for index in consistent_indices
+                        )
+                    )
+                    if (safe_split_within_odt or group_entry) and entry.length > list_entry_size:
+                        if entry.address + entry.length > 0x100000000:
+                            raise ValueError(f"DAQ entry at {entry.address:#x} exceeds the address range")
+                        for offset in range(0, entry.length, list_entry_size):
+                            entries.append((min(list_entry_size, entry.length - offset), entry.ext, entry.address + offset))
+                    else:
+                        entries.append((entry.length, entry.ext, entry.address))
+                if (safe_split_within_odt or group_split_supported or protected_indices) and len(entries) > 255:
+                    raise ValueError(f"DAQ list {daq_list.name!r} has more than 255 entries in an ODT")
+                physical_layout.append(entries)
+            physical_layouts[idx] = physical_layout
+            daq_list.measurements_opt = layout
         byte_order = 0 if self.xcp_master.slaveProperties.byteOrder == "INTEL" else 1
         self._first_pids = []
         self.stim_lists = [i for i, d in enumerate(self.daq_lists, self.min_daq) if d.stim]
@@ -338,26 +555,26 @@ class DaqProcessor:
                 if isinstance(daq_list, PredefinedDaqList):
                     # Skip allocation for predefined DAQ lists.
                     continue
-                measurements = daq_list.measurements_opt
+                measurements = physical_layouts[i - self.min_daq]
                 measurement_list.append((i, measurements))
                 odt_count = len(measurements)
                 self.xcp_master.allocOdt(i, odt_count)
             # Iterate again over ODT entries -- we need to respect sequencing requirements.
             for i, measurements in measurement_list:
                 for j, measurement in enumerate(measurements):
-                    entry_count = len(measurement.entries)
+                    entry_count = len(measurement)
                     self.xcp_master.allocOdtEntry(i, j, entry_count)
             # Write DAQs (only for dynamic lists)
             for i, daq_list in enumerate(self.daq_lists, self.min_daq):
                 if isinstance(daq_list, PredefinedDaqList):
                     continue
-                measurements = daq_list.measurements_opt
+                measurements = physical_layouts[i - self.min_daq]
                 for j, measurement in enumerate(measurements):
-                    if len(measurement.entries) == 0:
+                    if len(measurement) == 0:
                         continue  # CAN special case: No room for data in first ODT.
                     self.xcp_master.setDaqPtr(i, j, 0)
-                    for entry in measurement.entries:
-                        self.xcp_master.writeDaq(0xFF, entry.length, entry.ext, entry.address)
+                    for length, extension, address in measurement:
+                        self.xcp_master.writeDaq(0xFF, length, extension, address)
         else:
             # STATIC configuration on the slave: skip allocation and programming; lists/ODTs are predefined.
             pass
@@ -398,9 +615,8 @@ class DaqProcessor:
                     raise result
                 # Read the event cycle for timestamp reconstruction if not already set.
                 if packed_ok and event_cycle_ns == 0:
-                    channels = self.daq_info.get("channels", [])
-                    if 0 <= daq_list.event_num < len(channels):
-                        event_channel = channels[daq_list.event_num]
+                    event_channel = get_event_channel(self.daq_info, daq_list.event_num, allow_unverified_legacy=True)
+                    if event_channel is not None:
                         event_cycle_ns = event_channel_cycle_to_ns(event_channel["cycle"], event_channel["unit"])
             res = self.xcp_master.startStopDaqList(0x02, i)
             self._first_pids.append(res.firstPid)
