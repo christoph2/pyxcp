@@ -167,6 +167,22 @@ if (CMAKE_SYSTEM_NAME STREQUAL  "Linux")
 	target_link_libraries(asamkeydll PRIVATE dl)
 endif()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+add_executable(xcp_daq_stub
+    ${CMAKE_CURRENT_SOURCE_DIR}/pyxcp/native/stub_launcher.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/pyxcp/native/Fetch.c
+)
+    target_compile_options(xcp_daq_stub PRIVATE
+        -O2 -ffreestanding -fno-builtin -fno-stack-protector
+        -fno-asynchronous-unwind-tables -fno-unwind-tables
+        -ffunction-sections -fdata-sections -g0
+        -I${CMAKE_CURRENT_SOURCE_DIR}/pyxcp/native
+    )
+    target_link_options(xcp_daq_stub PRIVATE -static -nostdlib -s -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,noexecstack)
+set_target_properties(xcp_daq_stub PROPERTIES OUTPUT_NAME "_xcp_daq_stub" SUFFIX ".so")
+configure_python_extension(xcp_daq_stub pyxcp/native)
+endif()
+
 configure_python_extension(rekorder pyxcp/recorder)
 configure_python_extension(cpp_ext pyxcp/cpp_ext)
 configure_python_extension(stim pyxcp/daq_stim)
@@ -174,7 +190,6 @@ configure_python_extension(transport_ext pyxcp/transport)
 if (PYXCP_BUILD_ETH_EXT)
 configure_python_extension(eth_ext pyxcp/transport)
 endif()
-configure_python_extension(asamkeydll pyxcp/cpp_ext)
 
 
 if (CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -210,3 +225,13 @@ if (PYXCP_BUILD_ETH_EXT)
 install_python_extension(eth_ext pyxcp/transport)
 endif()
 install_python_extension(asamkeydll pyxcp/cpp_ext)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+install_python_extension(xcp_daq_stub pyxcp/native)
+endif()
+if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
+# windows timing stub: shipped as a prebuilt native data file (wrong-suffix
+# PE, never importable) under pyxcp/native/win — the sdist carries it, the
+# wheel installs it as package data. no compilation on the target.
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/pyxcp/native/win/_xcp_daq_stub.pyd
+        DESTINATION pyxcp/native/win)
+endif()
