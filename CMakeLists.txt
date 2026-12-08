@@ -167,7 +167,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL  "Linux")
 	target_link_libraries(asamkeydll PRIVATE dl)
 endif()
 
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
 add_executable(xcp_daq_stub
     ${CMAKE_CURRENT_SOURCE_DIR}/pyxcp/native/stub_launcher.c
     ${CMAKE_CURRENT_SOURCE_DIR}/pyxcp/native/Fetch.c

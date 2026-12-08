@@ -7,8 +7,6 @@
 #include <memory>
 
 #include <cstdint>
-#include <dlfcn.h>
-#include <fcntl.h>
 #include <string>
 
 #include <cstdlib>
@@ -18,6 +16,8 @@
 #include <windows.h>
 #include <process.h>
 #else
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <ctime>
