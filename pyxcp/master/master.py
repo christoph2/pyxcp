@@ -2829,7 +2829,7 @@ class Master:
             "calpag": protection.calpag,
         }
 
-    def cond_unlock(self, resources: str | None=None, seed_n_key_function: Callable[[str, int, bytes], bytes] | None = None):
+    def cond_unlock(self, resources: str | None = None, seed_n_key_function: Callable[[str, int, bytes], bytes] | None = None):
         """Conditionally unlock resources, i.e. only unlock locked resources.
 
         Precondition: Parameter "SEED_N_KEY_DLL" must be present and point to a valid DLL/SO,
