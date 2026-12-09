@@ -7,6 +7,7 @@
 #include <memory>
 
 #include <cstdint>
+#include <string>
 
 #include "aligned_buffer.hpp"
 #include "bin.hpp"

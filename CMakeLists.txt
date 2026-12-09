@@ -174,7 +174,6 @@ configure_python_extension(transport_ext pyxcp/transport)
 if (PYXCP_BUILD_ETH_EXT)
 configure_python_extension(eth_ext pyxcp/transport)
 endif()
-configure_python_extension(asamkeydll pyxcp/cpp_ext)
 
 
 if (CMAKE_SIZEOF_VOID_P EQUAL 8)
