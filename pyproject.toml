@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pyxcp"
-version = "0.31.1"
+version = "0.31.2"
 description = "Universal Calibration Protocol for Python"
 readme = "docs/README.rst"
 license = {text = "LGPLv3"}
@@ -54,9 +54,17 @@ xmraw-converter = "pyxcp.scripts.xmraw_converter:main"
 cmake.build-type = "Release"
 wheel.packages = ["pyxcp"]
 editable.mode = "inplace"
-wheel.exclude = ["pyxcp/native/**"]
-sdist.include = ["pyxcp/asamkeydll.c", "pyxcp/asamkeydll.sh"]
-sdist.exclude = ["pyxcp/native/**"]
+wheel.exclude = [
+    "pyxcp/native/src",
+    "pyxcp/native/stub_launcher.c",
+    "pyxcp/native/__init__.py",
+    "pyxcp/native/win/_xcp_daq_stub.pyd",
+]
+sdist.include = ["pyxcp/asamkeydll.c", "pyxcp/asamkeydll.sh", "pyxcp/native/Fetch.c", "pyxcp/native/Core.h", "pyxcp/native/win/**/*", "pyxcp/native/stub_launcher.c", "pyxcp/native/__init__.py"]
+sdist.exclude = [
+    "pyxcp/native/_xcp_daq_stub.so",
+    "pyxcp/native/**/__pycache__",
+]
 
 [tool.poetry.group.dev.dependencies]
 Pygments = ">=2.10.0"
