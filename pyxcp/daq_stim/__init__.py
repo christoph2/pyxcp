@@ -66,9 +66,7 @@ def event_channel_cycle_to_ns(cycle: int, unit: int | str) -> int:
     return max(1, (value.numerator + value.denominator - 1) // value.denominator) if value else 0
 
 
-def get_event_channel(
-    daq_info: dict[str, Any], event_num: int, *, allow_unverified_legacy: bool = False
-) -> dict[str, Any] | None:
+def get_event_channel(daq_info: dict[str, Any], event_num: int, *, allow_unverified_legacy: bool = False) -> dict[str, Any] | None:
     """Find an event without mistaking a gap in the channel list for its index."""
     channels = daq_info.get("channels", [])
     if any("event_num" in channel for channel in channels):
@@ -85,7 +83,6 @@ def _validate_measurement_consistency(daq_lists, metadata):
     if metadata is None:
         return {}
     if not isinstance(metadata, dict):
-
         raise TypeError("measurement_consistency must be a dict")
     result = {}
     for key, events in metadata.items():
@@ -204,7 +201,9 @@ class DaqProcessor:
                 self.log = application.log
                 # daq_identifier = self.config.Transport.Can.daq_identifier
                 self.transport_layer = application.transport.layer
-                self.pid_off = application.transport.can.pid_off and self.transport_layer == "CAN" # PID_OFF is only available on CAN.
+                self.pid_off = (
+                    application.transport.can.pid_off and self.transport_layer == "CAN"
+                )  # PID_OFF is only available on CAN.
             except (FileNotFoundError, Exception) as e:
                 # Fallback: Create logger when running without config file
                 # This is common in test frameworks like Robot Framework or pytest
@@ -399,14 +398,17 @@ class DaqProcessor:
                 and (str(address_granularity) == "BYTE" or address_granularity == 0)
             )
             safe_split_within_odt = byte_fragmentation_supported and channel_properties.get("consistency") in (
-                "CONSISTENCY_ODT", "CONSISTENCY_DAQ", "CONSISTENCY_EVENTCHANNEL"
+                "CONSISTENCY_ODT",
+                "CONSISTENCY_DAQ",
+                "CONSISTENCY_EVENTCHANNEL",
             )
             group_split_supported = byte_fragmentation_supported and bool(consistent_indices)
             protected_indices = set()
             if entry_consistency is not None and not daq_list.stim and daq_list.packed_mode == types.DaqPackedModeType.NOT_PACKED:
                 if str(address_granularity) == "BYTE" or address_granularity == 0:
                     protected_indices = {
-                        index for index, measurement in enumerate(daq_list.measurements)
+                        index
+                        for index, measurement in enumerate(daq_list.measurements)
                         if entry_consistency.guarantees_scalar_entry(measurement)
                     }
                 else:
@@ -448,7 +450,8 @@ class DaqProcessor:
                 ttt = make_continuous_blocks(unprotected, list_entry_size, list_entry_size)
                 ttt.extend(
                     McObject("", item.address, item.ext, item.length, "", [item])
-                    for index, item in enumerate(measurements) if index in protected_indices
+                    for index, item in enumerate(measurements)
+                    if index in protected_indices
                 )
             else:
                 ttt = make_continuous_blocks(daq_list.measurements, list_entry_size, list_entry_size)
@@ -501,8 +504,7 @@ class DaqProcessor:
                         ]
                         daq_list.set_fragment_layout(fragment_layout)
                         physical_layouts[idx] = [
-                            [(entry.length, entry.ext, entry.address) for entry in odt.entries]
-                            for odt in daq_list.measurements_opt
+                            [(entry.length, entry.ext, entry.address) for entry in odt.entries] for odt in daq_list.measurements_opt
                         ]
                         continue
             if layout is None:
