@@ -58,6 +58,7 @@ wheel.exclude = [
     "pyxcp/native/src",
     "pyxcp/native/stub_launcher.c",
     "pyxcp/native/__init__.py",
+    "pyxcp/native/win/_xcp_daq_stub.pyd",
 ]
 sdist.include = ["pyxcp/asamkeydll.c", "pyxcp/asamkeydll.sh", "pyxcp/native/Fetch.c", "pyxcp/native/Core.h", "pyxcp/native/win/**/*", "pyxcp/native/stub_launcher.c", "pyxcp/native/__init__.py"]
 sdist.exclude = [
