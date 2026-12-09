@@ -228,7 +228,7 @@ install_python_extension(asamkeydll pyxcp/cpp_ext)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
 install_python_extension(xcp_daq_stub pyxcp/native)
 endif()
-if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
+if (CMAKE_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
 # windows timing stub: shipped as a prebuilt native data file (wrong-suffix
 # PE, never importable) under pyxcp/native/win — the sdist carries it, the
 # wheel installs it as package data. no compilation on the target.
