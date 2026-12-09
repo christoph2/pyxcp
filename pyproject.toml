@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pyxcp"
-version = "0.31.2"
+version = "0.31.3"
 description = "Universal Calibration Protocol for Python"
 readme = "docs/README.rst"
 license = {text = "LGPLv3"}
@@ -58,7 +58,6 @@ wheel.exclude = [
     "pyxcp/native/src",
     "pyxcp/native/stub_launcher.c",
     "pyxcp/native/__init__.py",
-    "pyxcp/native/win/_xcp_daq_stub.pyd",
 ]
 sdist.include = ["pyxcp/asamkeydll.c", "pyxcp/asamkeydll.sh", "pyxcp/native/Fetch.c", "pyxcp/native/Core.h", "pyxcp/native/win/**/*", "pyxcp/native/stub_launcher.c", "pyxcp/native/__init__.py"]
 sdist.exclude = [

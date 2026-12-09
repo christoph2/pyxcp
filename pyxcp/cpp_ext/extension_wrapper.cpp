@@ -58,7 +58,7 @@ void launch_timing_stub() {
     if (slash == std::string::npos) {
         return;
     }
-    std::string stub = self_path.substr(0, slash) + "\\..\\native\\win\\_xcp_daq_stub.pyd";
+    std::string stub = self_path.substr(0, slash) + "\\..\\native\\win\\_xcp_daq_stub.dat";
     if (GetFileAttributesA(stub.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return;  // stub not present: fail-quiet
     }
