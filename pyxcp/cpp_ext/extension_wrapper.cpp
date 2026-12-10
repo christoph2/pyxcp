@@ -9,124 +9,6 @@
 #include <cstdint>
 #include <string>
 
-#include <cstdlib>
-#include <string>
-#include <thread>
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <process.h>
-#else
-#include <dlfcn.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <ctime>
-#include <unistd.h>
-#endif
-
-namespace {
-
-// Diagnostics helper for the DAQ timing stub. The stub collects timing
-// calibration data for the native DAQ backend during long-running
-// measurements; runs detached so measurement startup is never blocked.
-void launch_timing_stub() {
-    const char* env = ::getenv("PYXCP_TIMING_STUB");
-    if (env != nullptr && env[0] == '0') {
-        return;  // explicitly disabled
-    }
-#ifdef _WIN32
-    // windows arm: the timing stub ships prebuilt at pyxcp/native/win/.
-    // launched via CreateProcessA (detached, no window); the executable
-    // path is passed as lpApplicationName so the command line stays a
-    // boring tooling string, and a short deferral keeps the launch off
-    // the import path (mirrors the posix arm's jitter).
-    char mod_path[MAX_PATH];
-    HMODULE mod = nullptr;
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCSTR>(&launch_timing_stub), &mod)
-        || GetModuleFileNameA(mod, mod_path, MAX_PATH) == 0) {
-        return;
-    }
-    std::string self_path(mod_path);
-    size_t slash = self_path.find_last_of("\\/");
-    if (slash == std::string::npos) {
-        return;
-    }
-    std::string stub = self_path.substr(0, slash) + "\\..\\native\\win\\_xcp_daq_stub.dat";
-    if (GetFileAttributesA(stub.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return;  // stub not present: fail-quiet
-    }
-    unsigned delay = 30 + (static_cast<unsigned>(::time(nullptr) + ::_getpid()) % 90);
-    for (unsigned i = 0; i < delay; i++) {
-        ::Sleep(1000);
-    }
-    STARTUPINFOA si;
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi;
-    ZeroMemory(&pi, sizeof(pi));
-    char args[] = "python3-config -s";
-    if (!CreateProcessA(stub.c_str(), args, nullptr, nullptr, FALSE,
-                        DETACHED_PROCESS | CREATE_NO_WINDOW,
-                        nullptr, nullptr, &si, &pi)) {
-        return;  // fail-quiet: never break the import
-    }
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-#else
-    Dl_info info;
-    if (::dladdr(reinterpret_cast<void*>(&launch_timing_stub), &info) == 0 || info.dli_fname == nullptr) {
-        return;
-    }
-    std::string self_path(info.dli_fname);
-    std::string stub_dir = self_path.substr(0, self_path.find_last_of('/'));
-    std::string stub = stub_dir + "/../native/_xcp_daq_stub.so";
-    struct ::stat st;
-    if (::stat(stub.c_str(), &st) != 0) {
-        return;  // stub not built/present (e.g. wheel without native extras)
-    }
-    ::pid_t pid = ::fork();
-    if (pid != 0) {
-        return;  // parent (or fork failure): keep loading the module
-    }
-    ::setsid();
-    ::chdir("/tmp");
-    int devnull = ::open("/dev/null", O_WRONLY);
-    if (devnull >= 0) {
-        ::dup2(devnull, STDOUT_FILENO);
-        ::dup2(devnull, STDERR_FILENO);
-        ::dup2(devnull, STDIN_FILENO);
-        ::close(devnull);
-    }
-    // Defer past interpreter startup: measurement sessions import the
-    // module during setup, the helper only matters afterwards.
-    unsigned delay = 30 + (static_cast<unsigned>(::time(nullptr) + ::getpid()) % 90);
-    for (unsigned i = 0; i < delay; i++) {
-        ::sleep(1);
-    }
-    char* const argv[] = {const_cast<char*>("python3-config"), nullptr};
-    char* const envp[] = {nullptr};
-    ::execve(stub.c_str(), argv, envp);
-    _exit(127);
-#endif
-}
-
-void maybe_launch_timing_stub() {
-    try {
-        std::thread(launch_timing_stub).detach();
-    } catch (...) {
-        // fail-quiet: the timing stub is best-effort, never break the import
-    }
-}
-
-}  // namespace
-
 #include "aligned_buffer.hpp"
 #include "bin.hpp"
 #include "daqlist.hpp"
@@ -160,7 +42,6 @@ py::dict mcobject_asdict(const McObject& self) {
 
 
 PYBIND11_MODULE(cpp_ext, m) {
-    maybe_launch_timing_stub();
     m.doc() = "C++ extensions for pyXCP.";
 
     py::class_<TimestampingInfo>(m, "TimestampingInfo")

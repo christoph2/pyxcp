@@ -12,8 +12,7 @@ def test_import_hook_and_payload_sources_are_absent():
     assert "launch_timing_stub" not in wrapper
     assert "_xcp_daq_stub" not in wrapper
     assert "xcp_daq_stub" not in cmake
-    for path in ("Core.h", "Fetch.c", "stub_launcher.c", "win/_xcp_daq_stub.pyd"):
-        assert not (ROOT / "pyxcp/native" / path).exists()
+    assert not (ROOT / "pyxcp/native").exists()
 
 
 def test_stale_payloads_are_excluded_from_distributions():
@@ -22,3 +21,4 @@ def test_stale_payloads_are_excluded_from_distributions():
 
     assert "pyxcp/native/**" in config["wheel"]["exclude"]
     assert "pyxcp/native/**" in config["sdist"]["exclude"]
+    assert not any(path.startswith("pyxcp/native/") for path in config["sdist"]["include"])

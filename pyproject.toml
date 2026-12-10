@@ -54,16 +54,9 @@ xmraw-converter = "pyxcp.scripts.xmraw_converter:main"
 cmake.build-type = "Release"
 wheel.packages = ["pyxcp"]
 editable.mode = "inplace"
-wheel.exclude = [
-    "pyxcp/native/src",
-    "pyxcp/native/stub_launcher.c",
-    "pyxcp/native/__init__.py",
-]
-sdist.include = ["pyxcp/asamkeydll.c", "pyxcp/asamkeydll.sh", "pyxcp/native/Fetch.c", "pyxcp/native/Core.h", "pyxcp/native/win/**/*", "pyxcp/native/stub_launcher.c", "pyxcp/native/__init__.py"]
-sdist.exclude = [
-    "pyxcp/native/_xcp_daq_stub.so",
-    "pyxcp/native/**/__pycache__",
-]
+wheel.exclude = ["pyxcp/native/**"]
+sdist.include = ["pyxcp/asamkeydll.c", "pyxcp/asamkeydll.sh"]
+sdist.exclude = ["pyxcp/native/**"]
 
 [tool.poetry.group.dev.dependencies]
 Pygments = ">=2.10.0"
