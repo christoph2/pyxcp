@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pyxcp"
-version = "0.31.1"
+version = "0.32.0"
 description = "Universal Calibration Protocol for Python"
 readme = "docs/README.rst"
 license = {text = "LGPLv3"}
@@ -24,7 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
 ]
-requires-python = ">=3.11,<3.16"
+requires-python = ">=3.11.5,<3.16"
 dependencies = [
     "construct>=2.10.68,<3",
     "pyserial>=3.5,<4",
@@ -66,6 +66,7 @@ furo = ">=2021.11.12"
 mypy = ">=0.930"
 pre-commit = ">=2.16.0"
 pytest = ">=6.2.5"
+soupsieve = ">=3.0.2,<4"
 sphinx = ">=4.3.2"
 sphinx-autobuild = ">=2021.3.14"
 sphinx-click = ">=3.0.2"
@@ -79,7 +80,7 @@ bumpver = ">=2023.1124"
 cmake = "^4.3.4"
 
 [tool.bumpver]
-current_version = "0.31.1"
+current_version = "0.32.0"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 commit = true
@@ -97,7 +98,7 @@ push = false
 [tool.poetry]
 authors = ["Christoph Schueler <cpu.gems@googlemail.com>"]
 name = "pyxcp"
-version = "0.31.1"
+version = "0.32.0"
 readme = "docs/README.rst"
 description = "Universal Calibration Protocol for Python"
 keywords = ["automotive", "ecu", "xcp", "asam", "autosar"]
@@ -117,7 +118,7 @@ classifiers = [
 ]
 
 [tool.poetry.dependencies]
-python = ">=3.11,<3.16"
+python = ">=3.11.5,<3.16"
 construct = ">=2.10.68,<3"
 pyserial = ">=3.5,<4"
 pyusb = ">=1.2,<2"
