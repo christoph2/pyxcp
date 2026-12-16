@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pyxcp"
-version = "0.31.3"
+version = "0.31.1"
 description = "Universal Calibration Protocol for Python"
 readme = "docs/README.rst"
 license = {text = "LGPLv3"}
@@ -79,7 +79,7 @@ bumpver = ">=2023.1124"
 cmake = "^4.3.4"
 
 [tool.bumpver]
-current_version = "0.31.0"
+current_version = "0.31.1"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 commit = true
@@ -97,7 +97,7 @@ push = false
 [tool.poetry]
 authors = ["Christoph Schueler <cpu.gems@googlemail.com>"]
 name = "pyxcp"
-version = "0.31.0"
+version = "0.31.1"
 readme = "docs/README.rst"
 description = "Universal Calibration Protocol for Python"
 keywords = ["automotive", "ecu", "xcp", "asam", "autosar"]
