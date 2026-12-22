@@ -63,18 +63,19 @@ sdist.exclude = ["pyxcp/native/**"]
 Pygments = ">=2.10.0"
 bandit = ">=1.7.4"
 coverage = {extras = ["toml"], version = ">=6.2"}
-furo = ">=2021.11.12"
+furo = {version = ">=2021.11.12", python = ">=3.13"}
 mypy = ">=0.930"
 pre-commit = ">=2.16.0"
 pytest = ">=6.2.5"
 soupsieve = ">=3.0.2,<5"
-sphinx = ">=4.3.2"
-sphinx-autobuild = ">=2021.3.14"
-sphinx-click = ">=3.0.2"
+sphinx = {version = ">=9.2.0", python = ">=3.13"}
+sphinx-autobuild = {version = ">=2021.3.14", python = ">=3.13"}
+sphinx-click = {version = ">=3.0.2", python = ">=3.13"}
 typeguard = ">=2.13.3"
 xdoctest = {extras = ["colors"], version = ">=0.15.10"}
-myst-parser = {version = ">=0.16.1"}
-sphinxcontrib-napoleon = ">=0.7"
+myst-parser = {version = ">=0.16.1", python = ">=3.13"}
+sphinxcontrib-napoleon = {version = ">=0.7", python = ">=3.13"}
+docutils = {version = ">=0.23.1", python = ">=3.13"}
 ruff = "^0.12.0"
 pre-commit-hooks = "^5.0.0"
 bumpver = ">=2023.1124"
