@@ -1,6 +1,16 @@
+import logging
+import sqlite3
+import struct
+from copy import deepcopy
+
 import pytest
 
+from pyxcp.cpp_ext.cpp_ext import DaqList
+from pyxcp.daq_stim import DaqProcessor
+from pyxcp.recorder.converter import SqliteConverter
 from pyxcp.recorder.rekorder import _PyXcpLogFileReader, _PyXcpLogFileWriter
+from pyxcp.tests.test_daq_odt_packing import DAQ_INFO, MockMaster
+from pyxcp.transport.transport_ext import FrameCategory
 
 
 def test_writer_rejects_payload_larger_than_format_length(tmp_path):
@@ -32,3 +42,32 @@ def test_finalize_drains_queued_frames(tmp_path, count):
 
     with pytest.raises(RuntimeError, match="finalized"):
         writer.add_frame(6, 0, 0, 0, b"")
+
+
+def test_sqlite_converter_quotes_identifiers(tmp_path, monkeypatch):
+    names = ["Engine.speed", "a[0]", "order"]
+    info = deepcopy(DAQ_INFO)
+    info["channels"] = [{"event_num": 0, "properties": {"consistency": "CONSISTENCY_DAQ", "daq": True}}]
+    daq_list = DaqList("Engine.daq", 0, False, False, [(name, 0x1000 + 4 * i, 0, "U32") for i, name in enumerate(names)])
+    daq = DaqProcessor([daq_list], logger=logging.getLogger("test.recorder"))
+    daq.pid_off = False
+    master = MockMaster()
+    master.slaveProperties.update(maxDto=64, addressGranularity="BYTE", byteOrder="INTEL")
+    master.getDaqInfo = lambda **kwargs: info
+    master.writeDaq = lambda *args: None
+    daq.xcp_master = master
+    daq.set_parameters = lambda *args: None
+    daq.setup()
+    writer = _PyXcpLogFileWriter(str(tmp_path / "quoted"), 1, 1, daq.measurement_params.dumps())
+    frame = struct.pack("<BIII", 0, 1, 2, 3)  # PID 0 and one value per signal
+    writer.add_frame(int(FrameCategory.DAQ), 0, 1, len(frame), frame)
+    writer.finalize()
+    monkeypatch.chdir(tmp_path)  # the converter writes to the current directory
+
+    SqliteConverter("quoted.xmraw").run()
+
+    db = sqlite3.connect("quoted.sq3")
+    cursor = db.execute('SELECT * FROM "Engine.daq"')
+    assert [column[0] for column in cursor.description] == ["timestamp0", "timestamp1", *names]
+    assert [row[2:] for row in cursor] == [(1, 2, 3)]
+    db.close()
