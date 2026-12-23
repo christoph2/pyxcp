@@ -332,6 +332,11 @@ if has_asammdf:
             self.logger.info("Done.")
 
 
+def _quote_identifier(name: str) -> str:
+    """Quote a table or column name for SQLite."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 class SqliteConverter(XcpLogFileDecoder):
     """ """
 
@@ -367,8 +372,9 @@ class SqliteConverter(XcpLogFileDecoder):
     def on_container(self, sc: StorageContainer) -> None:
         self.create_table(sc)
         self.logger.info(f"Creating table {sc.name!r}.")
+        columns = ["timestamp0", "timestamp1"] + [_quote_identifier(r.name) for r in sc.arr]
         self.insert_stmt[sc.name] = (
-            f"""INSERT INTO {sc.name}({", ".join(["timestamp0", "timestamp1"] + [r.name for r in sc.arr])})"""  # nosec B608 - Safe: internal config
+            f"""INSERT INTO {_quote_identifier(sc.name)}({", ".join(columns)})"""  # nosec B608 - Safe: quoted identifiers
             f""" VALUES({", ".join(["?" for _ in range(len(sc.arr) + 2)])})"""
         )
 
@@ -405,8 +411,8 @@ class SqliteConverter(XcpLogFileDecoder):
     def create_table(self, sc: StorageContainer) -> None:
         columns = ["timestamp0 INTEGER", "timestamp1 INTEGER"]
         for elem in sc.arr:
-            columns.append(f"{elem.name} {elem.target_type}")
-        ddl = f"CREATE TABLE {sc.name}({', '.join(columns)})"
+            columns.append(f"{_quote_identifier(elem.name)} {elem.target_type}")
+        ddl = f"CREATE TABLE {_quote_identifier(sc.name)}({', '.join(columns)})"
         self.execute(ddl)
         self.execute("INSERT INTO table_names VALUES(?)", [sc.name])
 
