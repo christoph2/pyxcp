@@ -2525,7 +2525,7 @@ class Master:
         self.logger.debug(f"BuildChecksum return'd: 0x{cs.checksum:08X} [{cs.checksumType}]")
         self.setMta(addr)
         data = self.fetch(length)
-        cc = checksum.check(data, cs.checksumType)
+        cc = checksum.check(data, cs.checksumType, master=self)
         self.logger.debug(f"Our checksum          : 0x{cc:08X}")
         return cs.checksum == cc
 

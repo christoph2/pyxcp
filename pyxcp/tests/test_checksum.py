@@ -1,7 +1,9 @@
 import pytest
 from unittest import mock
 
-from pyxcp import checksum
+from pyxcp import checksum, types
+from pyxcp.master import Master
+from pyxcp.tests.test_master import create_config
 
 
 """
@@ -99,3 +101,30 @@ def testUserDefined():
     mock_master.checksum_dll = None
     with pytest.raises(ValueError, match="User defined checksum selected, but no DLL specified in configuration."):
         checksum.check(TEST, "XCP_USER_DEFINED", master=mock_master)
+
+
+@pytest.mark.parametrize(
+    "algo, intel, motorola",
+    [("XCP_ADD_22", 0x1800, 0x0710), ("XCP_ADD_24", 0x00071800, 0x00080710), ("XCP_ADD_44", 0x140C03F8, 0xFC040B10)],
+)
+def testWordSumByteOrder(algo, intel, motorola):
+    master = mock.Mock()
+    master.slaveProperties.byteOrder = types.ByteOrder.INTEL
+    assert checksum.check(TEST, algo, master=master) == intel
+    master.slaveProperties.byteOrder = types.ByteOrder.MOTOROLA
+    assert checksum.check(TEST, algo, master=master) == motorola
+
+
+def testVerifyMotorolaWordSum():
+    xm = Master("eth", config=create_config())
+    xm.slaveProperties.byteOrder = types.ByteOrder.MOTOROLA
+    response = mock.Mock(checksum=0xFC040B10, checksumType="XCP_ADD_44")
+    try:
+        with (
+            mock.patch.object(xm, "setMta"),
+            mock.patch.object(xm, "buildChecksum", return_value=response),
+            mock.patch.object(xm, "fetch", return_value=TEST),
+        ):
+            assert xm.verify(0x100, len(TEST))
+    finally:
+        xm.close()
