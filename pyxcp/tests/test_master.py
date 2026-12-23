@@ -2240,3 +2240,19 @@ class TestNormalModeDownload:
 
             with pytest.raises(XcpSystemExit, match="ERR_ACCESS_DENIED"):
                 xm.push(0x100, 0, bytes(6))
+
+    @mock.patch("pyxcp.transport.eth_backend.socket.socket")
+    @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
+    def testPushWithoutCommModeInfo(self, mock_selector, mock_socket):
+        ms = MockSocket()
+
+        mock_socket.return_value = ms
+        mock_selector.return_value = ms
+        # CommModeBasic=0x00: GET_COMM_MODE_INFO is not supported.
+        commands = fake_slave(ms, "FF 1D 00 08 DC 05 01 01")
+
+        with Master("eth", config=create_config()) as xm:
+            xm.connect()
+            xm.push(0x100, 0, b"abc")
+
+        assert commands == [0xFF, 0xF6, 0xF0]
