@@ -1223,7 +1223,7 @@ class Master:
         # Process full chunks
         for _ in chunks:
             block = data[offset : offset + max_payload]
-            dl_func(block, max_payload, last=False)
+            dl_func(block, max_payload, last=True)
             offset += max_payload
             callback_remaining -= chunk_size
 
