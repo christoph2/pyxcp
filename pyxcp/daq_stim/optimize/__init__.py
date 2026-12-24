@@ -21,47 +21,26 @@ def make_continuous_blocks(chunks: list[McObject], upper_bound=None, upper_bound
     """
 
     def key_func(x):
-        return (x.ext, x.address)
+        return (x.ext, x.address, x.name)
 
     values = []
-    # 1. Groupy by address.
+    # 1. Groupy by address and name.
     for _key, value in groupby(sorted(chunks, key=key_func), key=key_func):
         # 2. Pick the largest one.
         values.append(max(value, key=attrgetter("length")))
+    if upper_bound and upper_bound_initial:
+        upper_bound = upper_bound_initial
     result_sections = []
-    last_section = None
-    last_ext = None
-    first_section = True
-    if upper_bound_initial is None:
-        upper_bound_initial = upper_bound
-    while values:
-        section = values.pop(0)
-        if (last_section and section.address <= last_section.address + last_section.length) and not (section.ext != last_ext):
-            last_end = last_section.address + last_section.length - 1
-            current_end = section.address + section.length - 1
-            if last_end > section.address:
-                pass
-            else:
-                offset = current_end - last_end
-                if upper_bound:
-                    if first_section:
-                        upper_bound = upper_bound_initial
-                        first_section = False
-                    if last_section.length + offset <= upper_bound:
-                        last_section.length += offset
-                        last_section.add_component(section)
-                    else:
-                        result_sections.append(
-                            McObject(name="", address=section.address, ext=section.ext, length=section.length, components=[section])
-                        )
-                else:
-                    last_section.length += offset
-                    last_section.add_component(section)
+    open_sections = {}  # (ext, end address) -> section
+    # 3. Merge adjacent chunks. An overlapping chunk gets its own section, because the components
+    # of a section are decoded one after the other.
+    for chunk in values:
+        section = open_sections.pop((chunk.ext, chunk.address), None)
+        if section and not (upper_bound and section.length + chunk.length > upper_bound):
+            section.length += chunk.length
+            section.add_component(chunk)
         else:
-            # Create a new section.
-            result_sections.append(
-                McObject(name="", address=section.address, ext=section.ext, length=section.length, components=[section])
-            )
-        last_section = result_sections[-1]
-        last_ext = last_section.ext
+            section = McObject(name="", address=chunk.address, ext=chunk.ext, length=chunk.length, components=[chunk])
+            result_sections.append(section)
+        open_sections[(chunk.ext, chunk.address + chunk.length)] = section
     return result_sections

@@ -439,3 +439,23 @@ def test_repacking_rejects_overlapping_or_gapped_components(second_address):
     baseline = first_fit_decreasing(blocks, 5)
 
     assert repack_at_measurement_boundaries(blocks, baseline, 5, 5) is baseline
+
+
+@pytest.mark.parametrize(
+    "measurements, expected",
+    [
+        # contained: "next" still extends the entry of "word"
+        ([("word", 0x1000, 0, "U32"), ("byte", 0x1002, 0, "U8"), ("next", 0x1004, 0, "U16")], [["word", "next"], ["byte"]]),
+        ([("low", 0x1000, 0, "U16"), ("high", 0x1001, 0, "U16")], [["low"], ["high"]]),  # partial overlap
+        ([("alias", 0x1000, 0, "U8"), ("flags", 0x1000, 0, "U8")], [["alias"], ["flags"]]),  # same address
+        ([("flags", 0x1000, 0, "U8"), ("flags", 0x1000, 0, "U8")], [["flags"]]),  # listed twice
+    ],
+)
+def test_make_continuous_blocks_keeps_overlapping_measurements(measurements, expected):
+    daq_list = DaqList("test", 0, False, False, measurements)
+
+    blocks = make_continuous_blocks(daq_list.measurements, 7, 7)
+
+    assert [[c.name for c in block.components] for block in blocks] == expected
+    for block in blocks:
+        assert block.length == sum(c.length for c in block.components)
