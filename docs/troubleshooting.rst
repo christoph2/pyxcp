@@ -100,18 +100,20 @@ Symptom: "Connection timeout" or "No response"
 
 .. code:: python
 
+   # In your configuration file, e.g. pyxcp_conf.py
    # Increase timeout
-   from pyxcp.transport.eth import Eth
-   transport = Eth(parent, host="192.168.1.100", port=5555, protocol="TCP")
-   transport.timeout = 5.0  # Default is 2.0
+   c.Transport.layer = "ETH"
+   c.Transport.Eth.host = "192.168.1.100"
+   c.Transport.Eth.port = 5555
+   c.Transport.Eth.protocol = "TCP"
+   c.Transport.timeout = 5.0  # Default is 2.0
 
    # For CAN: Verify IDs
-   from pyxcp.transport.can import Can
-   transport = Can(parent,
-                   can_interface="socketcan",
-                   can_channel="can0",
-                   can_id_master=0x700,  # Try scanning with xcp-id-scanner
-                   can_id_slave=0x701)
+   # c.Transport.layer = "CAN"
+   # c.Transport.Can.interface = "socketcan"
+   # c.Transport.Can.channel = "can0"
+   # c.Transport.Can.can_id_master = 0x700  # Try scanning with xcp-id-scanner
+   # c.Transport.Can.can_id_slave = 0x701
 
 **Related Issues:** #188, #262, #179
 

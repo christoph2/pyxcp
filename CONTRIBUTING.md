@@ -141,9 +141,8 @@ All commits are automatically checked by pre-commit hooks.
 
 2. **Configuration via Traitlets** (not TOML):
    ```python
-   from pyxcp.config import get_config
-
-   c = get_config()
+   # pyxcp_conf.py, get_config() is provided by the configuration loader
+   c = get_config()  # noqa
    c.Transport.layer = "CAN"
    c.Transport.Can.interface = "vector"
    ```
