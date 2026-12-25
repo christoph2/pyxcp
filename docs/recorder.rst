@@ -321,6 +321,7 @@ list-wise per DAQ list.
 
    class Decoder(XcpLogFileDecoder):
        def __init__(self, recording_file_name: str) -> None:
+           super().__init__(recording_file_name)
            self._out = Path(recording_file_name).with_suffix(".txt")
 
        def initialize(self) -> None:
