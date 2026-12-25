@@ -1110,6 +1110,7 @@ class Master:
             dl_func=dl_func,
             dl_next_func=dl_next_func,
             minSt=minSt_seconds,
+            max_cto=maxCto,
         )
 
         # Calculate total length and maximum payload size
@@ -1238,6 +1239,7 @@ class Master:
         dl_func: Callable[[bytes, int, bool], Any] | None = None,
         dl_next_func: Callable[[bytes, int, bool], Any] | None = None,
         minSt: float = 0.0,
+        max_cto: int | None = None,
     ) -> None:
         """Re-usable block downloader for transferring data in blocks.
 
@@ -1258,10 +1260,12 @@ class Master:
             usually :meth:`downloadNext` or :meth:`programNext`, by default None
         minSt : float, optional
             Minimum separation time between frames in seconds, by default 0.0
+        max_cto : int, optional
+            CTO size for this transfer; defaults to the communication CTO.
         """
         # Calculate sizes and offsets
         length = len(data)
-        max_packet_size = self.slaveProperties.maxCto - 2  # Command ID + Length
+        max_packet_size = (self.slaveProperties.maxCto if max_cto is None else max_cto) - 2  # Command ID + Length
         packets = range(length // max_packet_size)
         offset = 0
         remaining = length % max_packet_size

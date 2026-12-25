@@ -2313,3 +2313,29 @@ class TestNormalModeDownload:
             xm.push(0x100, 0, b"abc")
 
         assert commands == [0xFF, 0xF6, 0xF0]
+
+
+@pytest.mark.parametrize(
+    "max_cto, max_cto_pgm, expected",
+    [
+        (16, 8, [(types.Command.PROGRAM, 12, 6), (types.Command.PROGRAM_NEXT, 6, 6)]),
+        (8, 16, [(types.Command.PROGRAM, 12, 12)]),
+    ],
+)
+def test_flash_program_block_mode_uses_programming_cto(max_cto, max_cto_pgm, expected):
+    sent = []
+
+    def capture(command, length, *data):
+        sent.append((command, length, len(data)))
+        return b""
+
+    with mock.patch("pyxcp.master.master.create_transport") as create_transport:
+        create_transport.return_value.request.side_effect = capture
+        create_transport.return_value.block_request.side_effect = capture
+        with Master("eth", config=create_config()) as xm:
+            xm.slaveProperties.maxCto = max_cto
+            xm.slaveProperties.pgmProcessor.update(maxCtoPgm=max_cto_pgm, maxBsPgm=8, minStPgm=0, masterBlockMode=True)
+            with mock.patch.object(xm, "setMta"):
+                xm.flash_program(0x1000, bytes(range(12)))
+
+    assert sent == expected

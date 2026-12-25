@@ -107,3 +107,32 @@ foreach ($case in @('no-comm-info', 'download', 'download-denied', 'program', 'p
 
 These are regression checks: versions affected by #364 are expected to fail.
 They run over Ethernet, not against a real ECU or a physical flash device.
+
+## Master-block downloads
+
+`run_block_download.py` enables cxcp master-block mode and verifies RAM
+readback and the actual `DOWNLOAD` / `DOWNLOAD_NEXT` frames using a
+transparent local TCP proxy. The cases cover packet boundaries, multiple
+blocks, `XCP_MAX_CTO=8`, and a 255-byte block with `XCP_MAX_CTO=248`.
+Only the temporary cxcp configuration is changed.
+
+```powershell
+docker build --platform linux/amd64 -f pyxcp\tests\cxcp_integration\Dockerfile -t pyxcp-cxcp:block .
+foreach ($cto in @(8, 248)) {
+  docker run --rm --platform linux/amd64 --network none `
+    --mount "type=bind,source=C:\path\to\cxcp,target=/cxcp,readonly" `
+    --entrypoint /opt/pyxcp/bin/python pyxcp-cxcp:block `
+    /build/pyxcp/pyxcp/tests/cxcp_integration/run_block_download.py --cto $cto
+  if ($LASTEXITCODE -ne 0) { throw "Failed: MAX_CTO=$cto" }
+}
+docker run --rm --platform linux/amd64 --network none `
+  --entrypoint /opt/pyxcp/bin/python pyxcp-cxcp:block `
+  /build/pyxcp/pyxcp/tests/cxcp_integration/run_block_download.py --program-unit
+if ($LASTEXITCODE -ne 0) { throw "Failed: PROGRAM unit test" }
+```
+
+`--program-unit` checks `PROGRAM` / `PROGRAM_NEXT` using a mocked transport,
+including configurations where `MAX_CTO_PGM` differs from `MAX_CTO`. It does
+not use cxcp or physical flash: ECUSim does not advertise master-block
+programming or implement programming-block writes. Versions affected by #368
+or the programming CTO defect are expected to fail these regression checks.
