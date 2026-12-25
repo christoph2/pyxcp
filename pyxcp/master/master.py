@@ -2887,7 +2887,7 @@ class Master:
                 while remaining > 0:
                     result = self.getSeed(types.XcpGetSeedMode.REMAINING, resource_value)
                     seed.extend(list(result.seed))
-                    remaining -= result.length
+                    remaining -= len(result.seed)
             self.logger.debug(f"Got seed {seed!r} for resource {resource_value!r}.")
             if seed_n_key_function is not None:
                 transport_name = self.config.transport.lower()

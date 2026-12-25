@@ -684,6 +684,32 @@ class TestMaster:
 
     @mock.patch("pyxcp.transport.eth_backend.socket.socket")
     @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
+    def testCondUnlockReadsSeedInThreeParts(self, mock_selector, mock_socket):
+        ms = MockSocket()
+
+        mock_socket.return_value = ms
+        mock_selector.return_value = ms
+
+        seed = bytes(range(16))
+        # Each GET_SEED response holds the remaining length and up to 6 seed bytes, the last frame is padded.
+        responses = [b"\x10" + seed[:6], b"\x0a" + seed[6:12], b"\x04" + seed[12:] + b"\x00\x00"]
+        seeds = []
+
+        with Master("eth", config=create_config()) as xm:
+            xm.transport_name = "can"
+            xm.slaveProperties.update(maxCto=8, byteOrder="INTEL")
+            xm.currentProtectionStatus = {"daq": True}
+            xm.seed_n_key_function = lambda resource, value: seeds.append(value) or b"\x00\x00"
+            with (
+                mock.patch.object(xm.transport, "request", side_effect=responses),
+                mock.patch.object(xm, "unlock"),
+            ):
+                xm.cond_unlock("daq")
+
+        assert seeds == [seed]
+
+    @mock.patch("pyxcp.transport.eth_backend.socket.socket")
+    @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
     def testSetMta(self, mock_selector, mock_socket):
         ms = MockSocket()
 
