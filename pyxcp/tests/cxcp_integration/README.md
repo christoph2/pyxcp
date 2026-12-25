@@ -136,3 +136,49 @@ including configurations where `MAX_CTO_PGM` differs from `MAX_CTO`. It does
 not use cxcp or physical flash: ECUSim does not advertise master-block
 programming or implement programming-block writes. Versions affected by #368
 or the programming CTO defect are expected to fail these regression checks.
+
+## Overlapping DAQ measurements
+
+`run_daq_overlap.py` writes known bytes to cxcp RAM, configures DAQ lists over
+TCP, and checks the decoded names and values from actual DAQ frames. Cases
+include aliases, contained and partial overlaps, a mixed layout, and the
+overlapping `F32` layout reported in #210. The test enables
+`XCP_ENABLE_SET_DAQ_LIST_MODE` and selects `XCP_ADD_44` only in the temporary
+cxcp configuration; the mounted checkout is not modified.
+
+```powershell
+docker build --platform linux/amd64 -f pyxcp\tests\cxcp_integration\Dockerfile -t pyxcp-cxcp:daq .
+docker run --rm --platform linux/amd64 --network none `
+  --mount "type=bind,source=C:\path\to\cxcp,target=/cxcp,readonly" `
+  --entrypoint /opt/pyxcp/bin/python pyxcp-cxcp:daq `
+  /build/pyxcp/pyxcp/tests/cxcp_integration/run_daq_overlap.py --case all
+if ($LASTEXITCODE -ne 0) { throw "Failed: overlapping DAQ test" }
+```
+
+Individual cases can be selected with `--case contained`, `alias`, `partial`,
+`mixed`, or `issue-210`. Versions affected by #366 are expected to fail; some
+overlaps can abort the decoder process. Run the reproducer in an isolated
+container. This test covers DAQ, not STIM or physical hardware.
+
+Different master and slave architectures can share an isolated network
+namespace, as in the checksum example. For an AMD64 master and an s390x
+slave, after building both images:
+
+```powershell
+$server = docker run -d --rm --platform linux/s390x --network none `
+  --mount "type=bind,source=C:\path\to\cxcp,target=/cxcp,readonly" `
+  --entrypoint /opt/pyxcp/bin/python pyxcp-cxcp:daq-s390x `
+  /build/pyxcp/pyxcp/tests/cxcp_integration/run_daq_overlap.py --server-only
+try {
+  docker run --rm --platform linux/amd64 --network "container:$server" `
+    --entrypoint /opt/pyxcp/bin/python pyxcp-cxcp:daq-amd64 `
+    /build/pyxcp/pyxcp/tests/cxcp_integration/run_daq_overlap.py --client-only --slave-byte-order big
+  if ($LASTEXITCODE -ne 0) { throw "Failed: mixed-platform DAQ test" }
+} finally {
+  docker stop $server
+}
+```
+
+For the reverse direction, swap the images and platforms and use
+`--slave-byte-order little`. Fragmentation and protected entry-consistency
+configurations are not covered by this test.
