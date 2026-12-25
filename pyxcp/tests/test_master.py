@@ -1055,6 +1055,40 @@ class TestMaster:
             res = xm.downloadNext(data=data, remaining_block_length=2, last=True)
             assert res == b""
 
+    @pytest.mark.parametrize(
+        "max_cto, length, expected",
+        [
+            (8, 6, [("DOWNLOAD", 6)]),
+            (8, 10, [("DOWNLOAD", 10), ("DOWNLOAD_NEXT", 4)]),
+            (8, 16, [("DOWNLOAD", 16), ("DOWNLOAD_NEXT", 10), ("DOWNLOAD_NEXT", 4)]),
+            (248, 255, [("DOWNLOAD", 255), ("DOWNLOAD_NEXT", 9)]),
+        ],
+    )
+    @mock.patch("pyxcp.transport.eth_backend.socket.socket")
+    @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
+    def testPushMasterBlockMode(self, mock_selector, mock_socket, max_cto, length, expected):
+        ms = MockSocket()
+
+        mock_socket.return_value = ms
+        mock_selector.return_value = ms
+
+        sent = []
+
+        def send(command, *data):
+            sent.append((command.name, data[0]))
+            return b""
+
+        with Master("eth", config=create_config()) as xm:
+            xm.slaveProperties.update(maxCto=max_cto, maxBs=8, minSt=0, masterBlockMode=True)
+            with (
+                mock.patch.object(xm, "setMta"),
+                mock.patch.object(xm.transport, "request", side_effect=send),
+                mock.patch.object(xm.transport, "block_request", side_effect=send),
+            ):
+                xm.push(0x1000, 0, bytes(length))
+
+        assert sent == expected
+
     @mock.patch("pyxcp.transport.eth_backend.socket.socket")
     @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
     def testDownloadMax(self, mock_selector, mock_socket):

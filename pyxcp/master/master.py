@@ -1301,7 +1301,7 @@ class Master:
             packet_data = data[offset : offset + remaining]
 
             # Send packet using appropriate function
-            if index == 0:
+            if offset == 0:
                 # If there were no full packets, use dl_func
                 # (length of data is smaller than maxCto - 2)
                 dl_func(packet_data, remaining, last=True)
