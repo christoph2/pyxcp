@@ -55,3 +55,23 @@ the temporary copy. The mounted checkout must be buildable, including any
 local modifications. Any build, startup, protocol, or assertion error fails
 the command. cxcp revisions can change simulator configuration or behavior;
 record the checkout revisions when reporting results.
+
+## Multi-part seed reproduction
+
+`run_seed.py` exercises a 16-byte seed with `XCP_MAX_CTO=8`. It requires a
+cxcp version supporting multi-part GET_SEED responses. The harness enables
+the seed/key commands and builds ECUSim with the deterministic test-only
+hooks in `seed_hooks.c`; these hooks are not suitable for real security.
+
+```powershell
+docker build --platform linux/amd64 -f pyxcp\tests\cxcp_integration\Dockerfile -t pyxcp-cxcp:seed .
+docker run --rm --platform linux/amd64 --network none `
+  --mount "type=bind,source=C:\path\to\cxcp,target=/cxcp,readonly" `
+  --entrypoint /opt/pyxcp/bin/python pyxcp-cxcp:seed `
+  /build/pyxcp/pyxcp/tests/cxcp_integration/run_seed.py
+```
+
+For diagnosing `cond_unlock()` independently of Ethernet's GET_SEED parser,
+append `--can-parser-adapter`. This selects the CAN seed parser while the
+actual connection remains TCP; it is not a CAN transport test. On affected
+versions the unadapted Ethernet run fails to parse the first segmented response.
