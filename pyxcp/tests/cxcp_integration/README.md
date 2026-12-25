@@ -73,5 +73,7 @@ docker run --rm --platform linux/amd64 --network none `
 
 For diagnosing `cond_unlock()` independently of Ethernet's GET_SEED parser,
 append `--can-parser-adapter`. This selects the CAN seed parser while the
-actual connection remains TCP; it is not a CAN transport test. On affected
-versions the unadapted Ethernet run fails to parse the first segmented response.
+actual connection remains TCP; it is not a CAN transport test. On versions
+with the Ethernet parser defect the unadapted run fails to parse the first
+segmented response. With only that parser defect fixed, affected versions may
+still pass an incomplete seed to the key callback.

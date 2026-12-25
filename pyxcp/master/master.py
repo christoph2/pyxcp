@@ -602,35 +602,28 @@ class Master:
 
         Note
         ----
-        For CAN transport, the seed may be split across multiple frames if it's
-        longer than the maximum DLC. In this case, the first byte of the response
-        indicates the remaining seed size, and the master must call getSeed
-        multiple times until the complete seed is received.
+        The seed may be split across multiple responses if it exceeds the CTO
+        payload. The length indicates the remaining seed size, not necessarily
+        the number of seed bytes in this response.
         """
         # Send GET_SEED command to the slave
         response = self.transport.request(types.Command.GET_SEED, first, resource)
 
-        # Handle CAN-specific seed format
-        if self.transport_name == "can":
-            # For CAN it might happen that the seed is longer than the max DLC
-            # In this case the first byte will be the current remaining seed size
-            # followed by the seed bytes that can fit in the current frame
-            size, seed = response[0], response[1:]
+        if not response:
+            raise ValueError("Empty GET_SEED response")
+        size, seed = response[0], response[1 : 1 + response[0]]
+        if size and not seed:
+            raise ValueError("GET_SEED response contains no seed bytes")
 
-            # Truncate seed if necessary
-            if size < len(seed):
-                seed = seed[:size]
-
-            # Create and populate response object
-            reply = types.GetSeedResponse.parse(
-                types.GetSeedResponse.build({"length": size, "seed": bytes(size)}),
-                byteOrder=self.slaveProperties.byteOrder,
-            )
-            reply.seed = seed
-            return reply
-        else:
-            # For other transports, parse the response directly
+        if self.transport_name != "can" and size <= len(seed):
             return types.GetSeedResponse.parse(response, byteOrder=self.slaveProperties.byteOrder)
+
+        reply = types.GetSeedResponse.parse(
+            types.GetSeedResponse.build({"length": size, "seed": bytes(size)}),
+            byteOrder=self.slaveProperties.byteOrder,
+        )
+        reply.seed = seed if self.transport_name == "can" else list(seed)
+        return reply
 
     @wrapped
     def unlock(self, length: int, key: bytes) -> types.ResourceType:
