@@ -617,6 +617,45 @@ class TestMaster:
         assert res.length == 4
         assert res.seed == list(b"\x12\x34\x56\x78")
 
+    @mock.patch("pyxcp.master.master.create_transport")
+    def testGetSeedSegmentedEthernet(self, mock_create_transport):
+        with Master("eth", config=create_config()) as xm:
+            xm.slaveProperties.update(maxCto=8, byteOrder="INTEL")
+            mock_create_transport.return_value.request.side_effect = [b"\x10\x00\x01\x02\x03\x04\x05", b"\x04\x0c\x0d\x0e\x0f"]
+            first = xm.getSeed(0, 4)
+            last = xm.getSeed(1, 0)
+        assert first.length == 16
+        assert first.seed == list(range(6))
+        assert last.length == 4
+        assert last.seed == list(range(12, 16))
+
+    @pytest.mark.parametrize(
+        ("transport", "response", "expected_seed"),
+        [
+            ("eth", b"\x04\x01\x02\x03\x04", [1, 2, 3, 4]),
+            ("eth", b"\x00", None),
+            ("can", b"\x04\x01\x02\x03\x04\x00\x00", b"\x01\x02\x03\x04"),
+            ("can", b"\x00\x00\x00", b""),
+        ],
+    )
+    @mock.patch("pyxcp.master.master.create_transport")
+    def testGetSeedExistingFormats(self, mock_create_transport, transport, response, expected_seed):
+        with Master(transport, config=create_config()) as xm:
+            xm.slaveProperties.update(maxCto=8, byteOrder="INTEL")
+            mock_create_transport.return_value.request.return_value = response
+            result = xm.getSeed(0, 4)
+        assert result.length == response[0]
+        assert result.seed == expected_seed
+
+    @pytest.mark.parametrize("response", [b"", b"\x10"])
+    @mock.patch("pyxcp.master.master.create_transport")
+    def testGetSeedRejectsEmptyFragment(self, mock_create_transport, response):
+        with Master("eth", config=create_config()) as xm:
+            xm.slaveProperties.update(maxCto=8, byteOrder="INTEL")
+            mock_create_transport.return_value.request.return_value = response
+            with pytest.raises(ValueError, match="GET_SEED response"):
+                xm.getSeed(0, 4)
+
     @mock.patch("pyxcp.transport.eth_backend.socket.socket")
     @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
     def testUnlock(self, mock_selector, mock_socket):
