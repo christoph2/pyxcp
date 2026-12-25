@@ -10,7 +10,7 @@ import struct
 import zlib
 
 from pyxcp import dllif
-from pyxcp.types import BuildChecksumResponse
+from pyxcp.types import BuildChecksumResponse, ByteOrder
 
 
 class Algorithm(enum.IntEnum):
@@ -670,11 +670,11 @@ def wordSum(modulus: int, step: int) -> int:
         summation function
     """
 
-    def add(frame: bytes):
+    def add(frame: bytes, byte_order: str = "<"):
         if step == 2:
-            mask = "<H"
+            mask = f"{byte_order}H"
         elif step == 4:
-            mask = "<I"
+            mask = f"{byte_order}I"
         else:
             raise NotImplementedError("Only WORDs or DWORDs are supported.")
         frame = pad_to_word_size(frame, step)
@@ -754,6 +754,8 @@ def check(frame: bytes, algo: str, master=None):
     frame : list of integers
     algo : `ALGO`
     master : XcpMaster, optional
+        Required for XCP_USER_DEFINED. XCP_ADD_22, XCP_ADD_24 and XCP_ADD_44
+        use the byte order of its slave, or little-endian without a master.
 
     Returns
     -------
@@ -763,6 +765,9 @@ def check(frame: bytes, algo: str, master=None):
     if fun:
         if algo == "XCP_USER_DEFINED":
             return fun(frame, master=master)
+        if master is not None and algo in ("XCP_ADD_22", "XCP_ADD_24", "XCP_ADD_44"):
+            byte_order = "<" if master.slaveProperties.byteOrder == ByteOrder.INTEL else ">"
+            return fun(frame, byte_order)
         return fun(frame)
     else:
         raise NotImplementedError(f"Invalid algorithm '{algo:d}'")
