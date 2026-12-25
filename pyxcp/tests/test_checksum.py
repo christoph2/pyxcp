@@ -109,10 +109,15 @@ def testUserDefined():
 )
 def testWordSumByteOrder(algo, intel, motorola):
     master = mock.Mock()
-    master.slaveProperties.byteOrder = types.ByteOrder.INTEL
-    assert checksum.check(TEST, algo, master=master) == intel
-    master.slaveProperties.byteOrder = types.ByteOrder.MOTOROLA
-    assert checksum.check(TEST, algo, master=master) == motorola
+    for byte_order, expected in ((types.ByteOrder.INTEL, intel), (types.ByteOrder.MOTOROLA, motorola)):
+        master.slaveProperties.byteOrder = byte_order
+        response = mock.Mock(checksum=expected, checksumType=algo, master=master)
+        assert checksum.check(TEST, algo, master=master) == expected
+        assert checksum.validate_checksum(TEST, response)
+        assert checksum.validate_checksum(TEST, response, master=master)
+        master.buildChecksum.return_value = response
+        master.fetch.return_value = TEST
+        assert Master.verify(master, 0x100, len(TEST))
 
 
 def testVerifyMotorolaWordSum():
@@ -128,3 +133,12 @@ def testVerifyMotorolaWordSum():
             assert xm.verify(0x100, len(TEST))
     finally:
         xm.close()
+
+
+def test_verify_passes_master_for_user_defined_checksum():
+    master = mock.Mock()
+    master.checksum_dll = "checksum.dll"
+    master.buildChecksum.return_value = mock.Mock(checksum=42, checksumType="XCP_USER_DEFINED")
+    master.fetch.return_value = TEST
+    with mock.patch.object(checksum.dllif, "calcChecksum", return_value=(True, b"\x2a")):
+        assert Master.verify(master, 0x100, len(TEST))
