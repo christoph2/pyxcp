@@ -1009,9 +1009,9 @@ class Master:
             address_ext=address_ext,
             data=data,
             maxCto=self.slaveProperties.maxCto,
-            maxBs=self.slaveProperties.maxBs,
-            minSt=self.slaveProperties.minSt,
-            master_block_mode=self.slaveProperties.masterBlockMode,
+            maxBs=self.slaveProperties.get("maxBs", 0),
+            minSt=self.slaveProperties.get("minSt", 0),
+            master_block_mode=self.slaveProperties.get("masterBlockMode", False),
             dl_func=self.download,
             dl_next_func=self.downloadNext,
             callback=callback,
@@ -1216,7 +1216,7 @@ class Master:
         # Process full chunks
         for _ in chunks:
             block = data[offset : offset + max_payload]
-            dl_func(block, max_payload, last=False)
+            dl_func(block, max_payload, last=True)
             offset += max_payload
             callback_remaining -= chunk_size
 

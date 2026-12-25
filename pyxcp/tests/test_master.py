@@ -11,6 +11,7 @@ import pytest
 
 from pyxcp import types
 from pyxcp.master import Master
+from pyxcp.master.errorhandler import SystemExit as XcpSystemExit
 
 
 def bytes_from_str(text: str) -> bytes:
@@ -2230,3 +2231,85 @@ class TestMaster:
             assert res.sync_state.slv_clk_sync_state == 0x01
             assert res.clock_info.clk_relation is True
             assert res.cluster_id == 0x5678
+
+
+def fake_slave(ms, connect_response, download_response="FF"):
+    """Answer each command sent to the mocked socket and record the command codes."""
+    responses = {
+        0xFF: connect_response,
+        0xFB: "FF 00 00 00 00 00 00 10",  # GET_COMM_MODE_INFO: no master block mode
+        0xD2: "FF 00 00 08 00 00 00",  # PROGRAM_START: maxCtoPgm=8, no master block mode
+        0xF6: "FF",  # SET_MTA
+        0xF5: "FF 11 22 33 44",  # UPLOAD
+        0xF0: download_response,  # DOWNLOAD
+        0xD0: "FF",  # PROGRAM
+    }
+    commands = []
+
+    def reply(frame):
+        command = bytes(frame)[4]  # the frame starts with a 4 byte XCP on Ethernet header
+        commands.append(command)
+        ms.push_packet(responses[command])
+
+    ms._mock_send.side_effect = reply
+    return commands
+
+
+class TestNormalModeDownload:
+    # CommModeBasic=0x80: GET_COMM_MODE_INFO is supported. MaxCto=8.
+    ConnectResponse = "FF 1D 80 08 DC 05 01 01"
+
+    @pytest.mark.parametrize(
+        "setup, method, args, command",
+        [("getCommModeInfo", "push", (0x100, 0), 0xF0), ("programStart", "flash_program", (0x100,), 0xD0)],
+    )
+    @mock.patch("pyxcp.transport.eth_backend.socket.socket")
+    @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
+    def testReadsResponseOfEveryPacket(self, mock_selector, mock_socket, setup, method, args, command):
+        ms = MockSocket()
+
+        mock_socket.return_value = ms
+        mock_selector.return_value = ms
+        commands = fake_slave(ms, self.ConnectResponse)
+
+        with Master("eth", config=create_config()) as xm:
+            xm.connect()
+            getattr(xm, setup)()
+            getattr(xm, method)(*args, bytes(12))
+
+            assert xm.upload(4) == b"\x11\x22\x33\x44"
+            assert not xm.transport.resQueue
+
+        assert commands[2:] == [0xF6, command, command, 0xF5]
+
+    @mock.patch("pyxcp.transport.eth_backend.socket.socket")
+    @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
+    def testRejectedDownloadRaises(self, mock_selector, mock_socket):
+        ms = MockSocket()
+
+        mock_socket.return_value = ms
+        mock_selector.return_value = ms
+        fake_slave(ms, self.ConnectResponse, download_response="FE 24")  # ERR_ACCESS_DENIED
+
+        with Master("eth", config=create_config()) as xm:
+            xm.connect()
+            xm.getCommModeInfo()
+
+            with pytest.raises(XcpSystemExit, match="ERR_ACCESS_DENIED"):
+                xm.push(0x100, 0, bytes(6))
+
+    @mock.patch("pyxcp.transport.eth_backend.socket.socket")
+    @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
+    def testPushWithoutCommModeInfo(self, mock_selector, mock_socket):
+        ms = MockSocket()
+
+        mock_socket.return_value = ms
+        mock_selector.return_value = ms
+        # CommModeBasic=0x00: GET_COMM_MODE_INFO is not supported.
+        commands = fake_slave(ms, "FF 1D 00 08 DC 05 01 01")
+
+        with Master("eth", config=create_config()) as xm:
+            xm.connect()
+            xm.push(0x100, 0, b"abc")
+
+        assert commands == [0xFF, 0xF6, 0xF0]
