@@ -77,3 +77,33 @@ actual connection remains TCP; it is not a CAN transport test. On versions
 with the Ethernet parser defect the unadapted run fails to parse the first
 segmented response. With only that parser defect fixed, affected versions may
 still pass an incomplete seed to the key callback.
+
+## Normal-mode downloads and programming
+
+`run_normal_download.py` checks normal-mode responses with `XCP_MAX_CTO=8`.
+The `no-comm-info` case disables `GET_COMM_MODE_INFO`; `download` tests
+5-, 6-, 12-, and 13-byte RAM transfers and reads the data back. The
+`download-denied` case requires an `ERR_ACCESS_DENIED` response to a
+full-sized packet. `program` and `program-denied` exercise the equivalent
+response handling for `flash_program()`. The test checks that each packet
+uses the response-waiting transport path.
+
+The harness enables programming and temporarily modifies the simulator's
+memory-access hook to reject writes at `0xD000`. These changes are made only
+in the temporary cxcp copy; the mounted checkout is not modified. ECUSim
+acknowledges `PROGRAM` but does not write the programmed data, so these
+cases do not verify flash contents.
+
+```powershell
+docker build --platform linux/amd64 -f pyxcp\tests\cxcp_integration\Dockerfile -t pyxcp-cxcp:normal .
+foreach ($case in @('no-comm-info', 'download', 'download-denied', 'program', 'program-denied')) {
+  docker run --rm --platform linux/amd64 --network none `
+    --mount "type=bind,source=C:\path\to\cxcp,target=/cxcp,readonly" `
+    --entrypoint /opt/pyxcp/bin/python pyxcp-cxcp:normal `
+    /build/pyxcp/pyxcp/tests/cxcp_integration/run_normal_download.py --case $case
+  if ($LASTEXITCODE -ne 0) { throw "Failed: $case" }
+}
+```
+
+These are regression checks: versions affected by #364 are expected to fail.
+They run over Ethernet, not against a real ECU or a physical flash device.
