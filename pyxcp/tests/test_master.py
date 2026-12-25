@@ -1621,6 +1621,30 @@ class TestMaster:
 
     @mock.patch("pyxcp.transport.eth_backend.socket.socket")
     @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
+    def testGetPgmInfo(self, mock_selector, mock_socket):
+        ms = MockSocket()
+
+        mock_socket.return_value = ms
+        mock_selector.return_value = ms
+
+        with Master("eth", config=create_config()) as xm:
+            ms.push_packet(self.DefaultConnectResponse)
+            xm.connect()
+            xm.slaveProperties.supportsPgm = True
+
+            # One response per request: processor info, then GET_SECTOR_INFO modes 0, 1 and 2.
+            responses = iter(["FF 01 01", "FF 00 01 00 00 10 00 00", "FF 00 01 00 00 04 00 00", "FF 05"])
+            ms._mock_send.side_effect = lambda _: ms.push_packet(next(responses))
+
+            res = xm.getPgmInfo()
+
+            assert res["sectors"][0]["address"] == 0x1000
+            assert res["sectors"][0]["length"] == 0x400
+            assert res["sectors"][0]["nameLength"] == 5
+            ms._mock_send.side_effect = None
+
+    @mock.patch("pyxcp.transport.eth_backend.socket.socket")
+    @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
     def testPgmCommands(self, mock_selector, mock_socket):
         ms = MockSocket()
 

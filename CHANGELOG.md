@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `Master.getPgmInfo()` (used by `xcp-info`) no longer raises `AttributeError` if the slave answers
+  GET_SECTOR_INFO mode 2.
 - **Issue #253 (Part 1)**: Fixed xcp-info crash when GET_DAQ_EVENT_INFO unsupported
   * **Root cause**: getDaqInfo() called getDaqEventInfo() without error handling
   * **Symptoms**: SystemExit exception when slave returns ERR_CMD_UNKNOWN (0x20)
