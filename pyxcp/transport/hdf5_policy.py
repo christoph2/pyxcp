@@ -52,6 +52,8 @@ class BufferedDataset:
             self.flush()
 
     def flush(self):
+        if not self.buffer:
+            return
         batch = np.array(self.buffer)
         self.dataset.resize((self.dataset.shape[0] + len(batch),))
         self.dataset[-len(batch) :] = batch
