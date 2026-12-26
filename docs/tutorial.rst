@@ -245,11 +245,14 @@ DAQ setup directly with the master API:
 .. code:: python
 
    from pyxcp.cmdline import ArgumentParser
-   from pyxcp.recorder import XcpLogFileWriter
+   from pyxcp.transport import FrameRecorderPolicy
 
    ap = ArgumentParser(description="pyXCP DAQ example")
 
-   with ap.run() as x:
+   # Record the XCP frames to measurement.xmraw
+   recorder = FrameRecorderPolicy("measurement")
+
+   with ap.run(policy=recorder) as x:
        x.connect()
 
        # Configure DAQ
@@ -260,15 +263,11 @@ DAQ setup directly with the master API:
 
        # Set up a DAQ list
        x.setDaqPtr(0, 0, 0)
-       x.writeDaq(0x1234)  # Address to measure
+       x.writeDaq(0xFF, 4, 0, 0x1234)  # No bit offset, 4 bytes, extension 0, address
 
        # Start DAQ
-       x.startStopDaqList(0, 1)
+       x.startStopDaqList(2, 0)  # Select DAQ list 0
        x.startStopSynch(1)
-
-       # Create a recorder to save data
-       recorder = XcpLogFileWriter("measurement.xmraw")
-       x.set_recorder(recorder)
 
        # Wait for data
        import time
@@ -276,7 +275,6 @@ DAQ setup directly with the master API:
 
        # Stop DAQ
        x.startStopSynch(0)
-       recorder.close()
 
        x.disconnect()
 
@@ -300,12 +298,12 @@ XCP allows you to read and write parameters in the slave device:
        # Read a value
        address = 0x1234
        size = 4  # bytes
-       data = x.upload(size, address)
+       data = x.shortUpload(size, address)
        print(f"Value at 0x{address:X}: {int.from_bytes(data, byteorder='little')}")
 
        # Write a value
        new_value = 42
-       x.download(address, new_value.to_bytes(size, byteorder='little'))
+       x.push(address, 0, new_value.to_bytes(size, byteorder='little'))
 
        x.disconnect()
 
