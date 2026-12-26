@@ -85,7 +85,7 @@ class FrameProxy:
                 try:
                     client, _ = self.listener.accept()
                     break
-                except TimeoutError:
+                except socket.timeout:
                     continue
             else:
                 return
@@ -179,7 +179,9 @@ def check_program():
             create_transport.return_value.block_request.side_effect = capture
             with Master("eth", config=app) as master:
                 master.slaveProperties.maxCto = max_cto
-                master.slaveProperties.pgmProcessor.update(maxCtoPgm=max_cto_pgm, maxBsPgm=8, minStPgm=0, masterBlockMode=True)
+                master.slaveProperties.pgmProcessor.update(
+                    maxCtoPgm=max_cto_pgm, maxBsPgm=8, minStPgm=0, masterBlockMode=True
+                )
                 with mock.patch.object(master, "setMta"):
                     master.flash_program(ADDRESS, bytes(range(length)))
         expected = [

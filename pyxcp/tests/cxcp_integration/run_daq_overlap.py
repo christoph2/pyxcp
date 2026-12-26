@@ -114,7 +114,9 @@ def main():
         source = root / "cxcp"
         prepare_source(source)
         config = source / "examples" / "xcpsim" / "xcp_config.h"
-        text, count = re.subn(r"(?m)^(#define XCP_ENABLE_SET_DAQ_LIST_MODE\s+)XCP_OFF\b", r"\g<1>XCP_ON", config.read_text())
+        text, count = re.subn(
+            r"(?m)^(#define XCP_ENABLE_SET_DAQ_LIST_MODE\s+)XCP_OFF\b", r"\g<1>XCP_ON", config.read_text()
+        )
         if count != 1:
             raise RuntimeError(f"Expected one XCP_ENABLE_SET_DAQ_LIST_MODE setting, found {count}")
         config.write_text(text)
