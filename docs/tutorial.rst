@@ -376,34 +376,43 @@ ones:
 
 .. code:: python
 
+   import can
    from pyxcp.cmdline import ArgumentParser
    from pyxcp.transport.can import CanInterfaceBase
 
    # Create a custom CAN interface
    class MyCanInterface(CanInterfaceBase):
-       def __init__(self, config):
-           super().__init__(config)
+       def __init__(self):
            # Initialize your custom CAN hardware
+           self._filters = None
 
-       def transmit(self, payload):
+       def set_filters(self, filters=None):
+           self._filters = filters
+
+       def recv(self, timeout=None):
+           # Return a can.Message, or None after the timeout
+           return None
+
+       def send(self, msg):
            # Implement sending data
            pass
 
-       def receive(self, timeout=None):
-           # Implement receiving data
-           pass
+       @property
+       def filters(self):
+           return self._filters
 
-       def close(self):
-           # Clean up resources
-           pass
+       @property
+       def state(self):
+           return can.BusState.ACTIVE
 
-   # Register your custom interface
-   from pyxcp.transport.can import register_can_interface
-   register_can_interface("my_can", MyCanInterface)
+   ap = ArgumentParser(description="Custom CAN interface")
 
-   # Now you can use it in your configuration
-   # [CAN]
-   # DRIVER = "my_can"
+   # Pass your interface to run()
+   with ap.run(transport_layer_interface=MyCanInterface()) as x:
+       x.connect()
+       x.disconnect()
+
+See :ref:`can-custom-interface` for a wrapper around existing hardware.
 
 Upgrading an Existing Configuration
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
