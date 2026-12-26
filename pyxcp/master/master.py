@@ -2801,7 +2801,7 @@ class Master:
                     # Mode 2: get name length of this SECTOR
                     status, info2 = self.try_command(self.getSectorInfo, 2, i)
                     if status == types.TryCommandResult.OK:
-                        sector["nameLength"] = info2.nameLength
+                        sector["nameLength"] = info2.sectorNameLength
 
                     result["sectors"].append(sector)
         return result
