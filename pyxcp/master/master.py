@@ -747,6 +747,10 @@ class Master:
                     remaining_bytes = byte_count - len(response)
                 else:
                     short_sleep()
+        # The last packet may be padded, e.g. on CAN with a DLC of 8.
+        # WORD and DWORD responses also contain alignment bytes, so their length differs from byte_count.
+        if self.slaveProperties.bytesPerElement == 1:
+            response = response[:byte_count]
         return response
 
     @wrapped

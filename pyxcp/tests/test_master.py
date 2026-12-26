@@ -782,6 +782,23 @@ class TestMaster:
 
     @mock.patch("pyxcp.transport.eth_backend.socket.socket")
     @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
+    def testUploadDropsPadding(self, mock_selector, mock_socket):
+        ms = MockSocket()
+
+        mock_socket.return_value = ms
+        mock_selector.return_value = ms
+
+        with Master("eth", config=create_config()) as xm:
+            ms.push_packet(self.DefaultConnectResponse)
+            xm.connect()
+
+            # Positive response with four data bytes, padded to 8 bytes like a classic CAN frame.
+            ms.push_frame("08 00 01 00 FF 11 22 33 44 AA AA AA")
+
+            assert xm.upload(4) == b"\x11\x22\x33\x44"
+
+    @mock.patch("pyxcp.transport.eth_backend.socket.socket")
+    @mock.patch("pyxcp.transport.eth_backend.selectors.DefaultSelector")
     def testShortUpload(self, mock_selector, mock_socket):
         ms = MockSocket()
 
