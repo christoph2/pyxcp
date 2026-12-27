@@ -167,12 +167,9 @@ class Calibration:
 
         pg = self.segments[segment].pages[page]
         if pg.properties is not None:
-            if (mode & CAL_PAGE_MODE_XCP) and not pg.can_xcp_write():
-                raise PermissionError(
-                    f"Page {page} of segment {segment} does not allow XCP write access "
-                    f"(xcp_write_access_with_ecu={pg.properties.xcp_write_access_with_ecu}, "
-                    f"xcp_write_access_without_ecu={pg.properties.xcp_write_access_without_ecu})."
-                )
+            # A read-only page, typically the reference page, can still be selected.
+            if (mode & CAL_PAGE_MODE_XCP) and not (pg.can_xcp_read() or pg.can_xcp_write()):
+                raise PermissionError(f"Page {page} of segment {segment} does not allow XCP access ({pg.properties}).")
             if (mode & CAL_PAGE_MODE_ECU) and not pg.can_ecu_access():
                 raise PermissionError(
                     f"Page {page} of segment {segment} does not allow ECU access "

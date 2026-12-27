@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `Calibration.set_page()` and `set_xcp_page()` no longer raise `PermissionError` for a page that XCP
+  can read but not write, such as a reference page.
 - `Master.getPgmInfo()` (used by `xcp-info`) no longer raises `AttributeError` if the slave answers
   GET_SECTOR_INFO mode 2.
 - **Issue #253 (Part 1)**: Fixed xcp-info crash when GET_DAQ_EVENT_INFO unsupported
