@@ -374,41 +374,36 @@ ones:
 
 .. code:: python
 
-   import can
-   from pyxcp.cmdline import ArgumentParser
    from pyxcp.transport.can import CanInterfaceBase
 
-   # Create a custom CAN interface
+   # Non-executable scaffold: replace each placeholder with hardware-specific code.
    class MyCanInterface(CanInterfaceBase):
-       def __init__(self):
-           # Initialize your custom CAN hardware
-           self._filters = None
+       def connect(self):
+           raise NotImplementedError("Initialize custom CAN hardware")
 
        def set_filters(self, filters=None):
-           self._filters = filters
+           raise NotImplementedError("Apply filters to custom CAN hardware")
 
        def recv(self, timeout=None):
-           # Return a can.Message, or None after the timeout
-           return None
+           raise NotImplementedError("Receive a CAN message")
 
        def send(self, msg):
-           # Implement sending data
-           pass
+           raise NotImplementedError("Send a CAN message")
 
        @property
        def filters(self):
-           return self._filters
+           raise NotImplementedError("Return the active CAN filters")
 
        @property
        def state(self):
-           return can.BusState.ACTIVE
+           raise NotImplementedError("Return the custom hardware state")
 
-   ap = ArgumentParser(description="Custom CAN interface")
+       def close(self):
+           raise NotImplementedError("Close custom CAN hardware")
 
-   # Pass your interface to run()
-   with ap.run(transport_layer_interface=MyCanInterface()) as x:
-       x.connect()
-       x.disconnect()
+The scaffold is not runnable as shown. Implement the hardware-specific
+methods, including ``connect()`` and ``close()``, before passing an
+instance to ``ArgumentParser.run(transport_layer_interface=...)``.
 
 See :ref:`can-custom-interface` for a wrapper around existing hardware.
 
