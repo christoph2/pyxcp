@@ -245,7 +245,7 @@ if has_xlsxwriter:
 
         def on_initialize(self) -> None:
             self.logger.info(f"Creating file {str(self.out_file_name)!r}.")
-            self.xls_workbook = xlsxwriter.Workbook(self.out_file_name)
+            self.xls_workbook = xlsxwriter.Workbook(self.out_file_name, {"nan_inf_to_errors": True})
             self.xls_sheets = []
             self.rows = []
             super().on_initialize()
