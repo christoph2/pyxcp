@@ -124,6 +124,26 @@ def test_guaranteed_scalar_entries_are_not_coalesced():
     assert policy.values == [[1, 2]]
 
 
+def test_short_daq_frame_is_dropped_without_terminating_process():
+    measurements = [("a", 0x1000, 0, "U16"), ("b", 0x1002, 0, "U16")]
+    daq, _, _ = setup_entries(measurements)
+
+    class Capture(DaqOnlinePolicy):
+        def __init__(self):
+            super().__init__()
+            self.values = []
+
+        def on_daq_list(self, daq_list_num, timestamp0, timestamp1, measurement):
+            self.values.append(measurement)
+
+    policy = Capture()
+    policy.set_parameters(daq.measurement_params)
+    policy.feed(int(FrameCategory.DAQ), 0, 1, b"\x00\x01\x00\x02\x00")
+    policy.feed(int(FrameCategory.DAQ), 0, 2, b"\x00\x01\x00\x02")
+
+    assert policy.values == [[1, 2]]
+
+
 @pytest.mark.parametrize(
     ("metadata", "granularity", "expected"),
     [

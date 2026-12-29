@@ -1137,13 +1137,16 @@ class DaqListState {
         auto payload_data = reinterpret_cast<const blob_t*>(payload.data());
         auto payload_size = std::size(payload);
 
+        if (offset > payload_size) return false;
+
         if (!m_fragment_layout.empty()) {
             std::size_t needed = m_initial_offset;
             if (odt_num == 0 && m_params.m_timestamps_supported &&
                 (m_params.m_ts_fixed || (m_params.m_selectable_timestamps && m_enable_timestamps))) {
                 needed += m_params.m_ts_size;
             }
-            for (const auto& [index, fragment_offset, length] : m_fragment_layout.at(odt_num).second) {
+            if (odt_num >= m_fragment_layout.size()) return false;
+            for (const auto& [index, fragment_offset, length] : m_fragment_layout[odt_num].second) {
                 needed += length;
             }
             if (needed > payload_size) return false;
@@ -1161,6 +1164,7 @@ class DaqListState {
                     case 3: ts_size = 4; break;
                 }
                 if (ts_present) {
+                    if (offset > payload_size || ts_size > payload_size - offset) return false;
                     m_timestamp1 = static_cast<std::uint64_t>(m_getter.get_timestamp(payload_data, ts_size, offset) * m_params.m_ts_scale_factor);
                     offset += ts_size;
                 } else {
@@ -1168,6 +1172,7 @@ class DaqListState {
                 }
             } else if (m_params.m_timestamps_supported &&
                 (m_params.m_ts_fixed || (m_params.m_selectable_timestamps && m_enable_timestamps == true))) {
+                if (offset > payload_size || m_params.m_ts_size > payload_size - offset) return false;
                 m_timestamp1 = static_cast<std::uint64_t>(m_getter.get_timestamp(payload_data) * m_params.m_ts_scale_factor);
                 offset += m_params.m_ts_size;
             } else {
@@ -1176,6 +1181,7 @@ class DaqListState {
         }
 
         if (!m_fragment_layout.empty()) {
+            if (odt_num >= m_fragment_layout.size()) return false;
             for (const auto& [index, fragment_offset, length] : m_fragment_layout[odt_num].second) {
                 auto& fragment = m_fragment_buffers[index];
                 std::memcpy(fragment.bytes.data() + fragment_offset, payload_data + offset, length);
@@ -1189,14 +1195,15 @@ class DaqListState {
 
             std::size_t sample_size = m_total_entries;
             if (m_packed_mode == 1) { // ELEMENT_GROUPED
+                 if (odt_num >= m_flatten_odts.size()) return false;
                  for (const auto& param : m_flatten_odts[odt_num]) {
                     const auto& [name, address, ext, size, type_index] = param;
                     for (std::uint16_t sample_idx = 0; sample_idx < m_packed_sample_count; ++sample_idx) {
                         if (offset + size > payload_size) {
-                            throw std::runtime_error("Packed ELEMENT_GROUPED offset out of range!");
+                            return false;
                         }
                         if (m_current_idx >= m_total_entries) {
-                            throw std::runtime_error("Packed ELEMENT_GROUPED measurement index out of range!");
+                            return false;
                         }
                         m_buffer[static_cast<std::size_t>(sample_idx) * sample_size + m_current_idx] = m_getter.reader(type_index, payload_data, offset);
                         offset += size;
@@ -1207,13 +1214,14 @@ class DaqListState {
                 std::size_t start_idx_for_this_odt = m_current_idx;
                 for (std::uint16_t sample_idx = 0; sample_idx < m_packed_sample_count; ++sample_idx) {
                     m_current_idx = start_idx_for_this_odt;
+                    if (odt_num >= m_flatten_odts.size()) return false;
                     for (const auto& param : m_flatten_odts[odt_num]) {
                         const auto& [name, address, ext, size, type_index] = param;
                         if (offset + size > payload_size) {
-                            throw std::runtime_error("Packed EVENT_GROUPED offset out of range!");
+                            return false;
                         }
                         if (m_current_idx >= m_total_entries) {
-                            throw std::runtime_error("Packed EVENT_GROUPED measurement index out of range!");
+                            return false;
                         }
                         m_buffer[static_cast<std::size_t>(sample_idx) * sample_size + m_current_idx] = m_getter.reader(type_index, payload_data, offset);
                         offset += size;
@@ -1222,17 +1230,16 @@ class DaqListState {
                 }
             }
         } else {
+            if (odt_num >= m_flatten_odts.size()) return false;
             for (const auto& param : m_flatten_odts[odt_num]) {
                 const auto& [name, address, ext, size, type_index] = param;
 
                 if (offset + size > payload_size) {
-                    throw std::runtime_error(
-                        "Offset is out of range! " + std::to_string(offset) + " + " + std::to_string(size) + " > " + std::to_string(payload_size)
-                    );
+                    return false;
                 }
 
                 if (m_current_idx >= m_total_entries) {
-                    throw std::runtime_error("Measurement index out of range!");
+                    return false;
                 }
                 m_buffer[m_current_idx++] = m_getter.reader(type_index, payload_data, offset);
                 offset += size;
