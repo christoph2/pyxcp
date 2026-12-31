@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `checksum.check()` and `validate_checksum()` now raise the intended `NotImplementedError` for a checksum
+  type they can't calculate, such as `XCP_NONE`, instead of `ValueError: Unknown format code 'd'`.
 - `Calibration.set_page()` and `set_xcp_page()` no longer raise `PermissionError` for a page that XCP
   can read but not write, such as a reference page.
 - `Master.getPgmInfo()` (used by `xcp-info`) no longer raises `AttributeError` if the slave answers
