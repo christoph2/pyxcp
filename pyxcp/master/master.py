@@ -933,7 +933,8 @@ class Master:
         Parameters
         ----------
         length : int
-            The number of bytes to fetch
+            The number of bytes to fetch. With WORD or DWORD address granularity,
+            whole elements are uploaded and the result is cut to `length` bytes.
         limit_payload : int, optional
             Transfer less bytes than supported by transport-layer, by default None
 
@@ -963,23 +964,26 @@ class Master:
         # Apply limit_payload if specified
         payload = min(limit_payload, max_payload) if limit_payload else max_payload
 
-        # Calculate number of chunks and remaining bytes
-        chunk_size = payload
-        chunks = range(length // chunk_size)
-        remaining = length % chunk_size
+        # upload() counts elements (address granularity), fetch() counts bytes.
+        bytes_per_element = self.slaveProperties.bytesPerElement
+        # WORD and DWORD responses start with AG - 1 alignment bytes.
+        alignment = bytes_per_element - 1
+        if bytes_per_element > 1:
+            # upload() can't strip the alignment bytes of consecutive block mode packets.
+            payload = min(payload, self.slaveProperties.maxCto - 1)
+        chunk_size = (payload - alignment) // bytes_per_element
+        # Round up, so a length that isn't a multiple of the element size is fetched completely.
+        remaining = -(-length // bytes_per_element)
 
         # Fetch data in chunks
-        result = []
-        for _ in chunks:
-            data = self.upload(chunk_size)
-            result.extend(data[:chunk_size])
+        result = bytearray()
+        while remaining > 0:
+            elements = min(chunk_size, remaining)
+            data = self.upload(elements)
+            result.extend(data[alignment : alignment + elements * bytes_per_element])
+            remaining -= elements
 
-        # Fetch remaining bytes
-        if remaining:
-            data = self.upload(remaining)
-            result.extend(data[:remaining])
-
-        return bytes(result)
+        return bytes(result[:length])
 
     pull = fetch  # fetch() may be completely replaced by pull() someday.
 
@@ -2516,6 +2520,7 @@ class Master:
         ----------
         addr : int
         length : int
+            Number of elements (address granularity) to verify, like the block size of :meth:`buildChecksum`
 
         Returns
         -------
@@ -2525,7 +2530,8 @@ class Master:
         cs = self.buildChecksum(length)
         self.logger.debug(f"BuildChecksum return'd: 0x{cs.checksum:08X} [{cs.checksumType}]")
         self.setMta(addr)
-        data = self.fetch(length)
+        # BUILD_CHECKSUM counts elements, fetch() counts bytes.
+        data = self.fetch(length * self.slaveProperties.bytesPerElement)
         cc = checksum.check(data, cs.checksumType, master=self)
         self.logger.debug(f"Our checksum          : 0x{cc:08X}")
         return cs.checksum == cc

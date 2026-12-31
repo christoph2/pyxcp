@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can read but not write, such as a reference page.
 - `Master.getPgmInfo()` (used by `xcp-info`) no longer raises `AttributeError` if the slave answers
   GET_SECTOR_INFO mode 2.
+- `Master.fetch()` now reads the requested number of bytes from slaves with WORD or DWORD address granularity.
+  It counted bytes but asked `upload()` for that many elements, so it sent oversized UPLOAD requests and skipped data.
+  `verify()` now fetches the whole checksum block, which BUILD_CHECKSUM counts in elements.
 - **Issue #253 (Part 1)**: Fixed xcp-info crash when GET_DAQ_EVENT_INFO unsupported
   * **Root cause**: getDaqInfo() called getDaqEventInfo() without error handling
   * **Symptoms**: SystemExit exception when slave returns ERR_CMD_UNKNOWN (0x20)
