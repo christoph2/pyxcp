@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from pyxcp import types
+from pyxcp import checksum, types
 from pyxcp.master import Master
 from pyxcp.master.errorhandler import SystemExit as XcpSystemExit
 
@@ -2414,3 +2414,60 @@ def test_flash_program_block_mode_uses_programming_cto(max_cto, max_cto_pgm, exp
                 xm.flash_program(0x1000, bytes(range(12)))
 
     assert sent == expected
+
+
+def fake_upload_slave(memory: bytes, bytes_per_element: int, uploads: list):
+    """Answer UPLOAD like a slave: alignment bytes (AG - 1), then the requested elements."""
+    mta = 0
+
+    def request(command, length, *data):
+        nonlocal mta
+        assert command == types.Command.UPLOAD
+        uploads.append(length)
+        byte_count = length * bytes_per_element
+        response = bytes(bytes_per_element - 1) + memory[mta : mta + byte_count]
+        mta += byte_count
+        return response
+
+    return request
+
+
+@pytest.mark.parametrize(
+    "address_granularity, bytes_per_element, length, expected_uploads",
+    [
+        (types.AddressGranularity.BYTE, 1, 16, [7, 7, 2]),
+        (types.AddressGranularity.WORD, 2, 16, [3, 3, 2]),
+        (types.AddressGranularity.WORD, 2, 5, [3]),
+        (types.AddressGranularity.DWORD, 4, 16, [1, 1, 1, 1]),
+        (types.AddressGranularity.DWORD, 4, 6, [1, 1]),
+    ],
+)
+def test_fetch_counts_bytes_for_any_address_granularity(address_granularity, bytes_per_element, length, expected_uploads):
+    memory = bytes(range(32))
+    uploads = []
+    with mock.patch("pyxcp.master.master.create_transport") as create_transport:
+        create_transport.return_value.request.side_effect = fake_upload_slave(memory, bytes_per_element, uploads)
+        with Master("eth", config=create_config()) as xm:
+            xm.slaveProperties.maxCto = 8
+            xm.slaveProperties.slaveBlockMode = False
+            xm.slaveProperties.addressGranularity = address_granularity
+            xm.slaveProperties.bytesPerElement = bytes_per_element
+            data = xm.fetch(length)
+
+    assert data == memory[:length]
+    # Each UPLOAD response (PID, AG - 1 alignment bytes, elements) has to fit into MAX_CTO = 8.
+    assert uploads == expected_uploads
+
+
+def test_verify_fetches_whole_checksum_block_for_word_granularity():
+    memory = bytes(range(16))
+    cs = checksum.check(memory, "XCP_ADD_11")
+    with mock.patch("pyxcp.master.master.create_transport"), Master("eth", config=create_config()) as xm:
+        xm.slaveProperties.bytesPerElement = 2
+        with (
+            mock.patch.object(xm, "setMta"),
+            mock.patch.object(xm, "buildChecksum", return_value=mock.Mock(checksum=cs, checksumType="XCP_ADD_11")),
+            mock.patch.object(xm, "fetch", side_effect=lambda length: memory[:length]) as fetch,
+        ):
+            assert xm.verify(0x100, 8)  # BUILD_CHECKSUM block size is 8 WORDs = 16 bytes.
+        fetch.assert_called_once_with(16)

@@ -109,6 +109,7 @@ def testUserDefined():
 )
 def testWordSumByteOrder(algo, intel, motorola):
     master = mock.Mock()
+    master.slaveProperties.bytesPerElement = 1
     for byte_order, expected in ((types.ByteOrder.INTEL, intel), (types.ByteOrder.MOTOROLA, motorola)):
         master.slaveProperties.byteOrder = byte_order
         response = mock.Mock(checksum=expected, checksumType=algo, master=master)
@@ -123,6 +124,7 @@ def testWordSumByteOrder(algo, intel, motorola):
 def testVerifyMotorolaWordSum():
     xm = Master("eth", config=create_config())
     xm.slaveProperties.byteOrder = types.ByteOrder.MOTOROLA
+    xm.slaveProperties.bytesPerElement = 1
     response = mock.Mock(checksum=0xFC040B10, checksumType="XCP_ADD_44")
     try:
         with (
@@ -138,6 +140,7 @@ def testVerifyMotorolaWordSum():
 def test_verify_passes_master_for_user_defined_checksum():
     master = mock.Mock()
     master.checksum_dll = "checksum.dll"
+    master.slaveProperties.bytesPerElement = 1
     master.buildChecksum.return_value = mock.Mock(checksum=42, checksumType="XCP_USER_DEFINED")
     master.fetch.return_value = TEST
     with mock.patch.object(checksum.dllif, "calcChecksum", return_value=(True, b"\x2a")):
