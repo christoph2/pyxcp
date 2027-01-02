@@ -142,3 +142,16 @@ def test_verify_passes_master_for_user_defined_checksum():
     master.fetch.return_value = TEST
     with mock.patch.object(checksum.dllif, "calcChecksum", return_value=(True, b"\x2a")):
         assert Master.verify(master, 0x100, len(TEST))
+
+
+@pytest.mark.parametrize("algo", ["XCP_NONE", "XCP_FOO"])
+def testUnknownAlgorithm(algo):
+    with pytest.raises(NotImplementedError, match=f"Invalid algorithm '{algo}'"):
+        checksum.check(TEST, algo)
+
+
+def testValidateChecksumTypeNone():
+    response = types.BuildChecksumResponse.parse(bytes(7), byteOrder=types.ByteOrder.INTEL)
+    assert response.checksumType == "XCP_NONE"
+    with pytest.raises(NotImplementedError, match="Invalid algorithm 'XCP_NONE'"):
+        checksum.validate_checksum(TEST, response)

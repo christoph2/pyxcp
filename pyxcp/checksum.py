@@ -770,7 +770,7 @@ def check(frame: bytes, algo: str, master=None):
             return fun(frame, byte_order)
         return fun(frame)
     else:
-        raise NotImplementedError(f"Invalid algorithm '{algo:d}'")
+        raise NotImplementedError(f"Invalid algorithm '{algo}'")
 
 
 calculate_checksum = check
